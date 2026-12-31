@@ -1,7 +1,7 @@
 import { parseListing, fromPage, bookmarklet } from './listing.js';
 import { searchAddress, searchBuildingName, addressAt, building, landlord, nearby } from './lookup.js';
 import { buildGraph, nearestStations } from './transit.js';
-import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, featureKeys, featureName, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
+import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, nearStores, featureKeys, featureName, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
 import { load, save, toLink, fromLink, merge, uid, records, putRecord } from './store.js';
 import { startSync, newSecret, isSecret, merge3 } from './sync.js';
 import { DATABASE } from './config.js';
@@ -201,7 +201,7 @@ function drawReport() {
 
 function personCard(e) {
   return h`<div><div class="row">${face(e.person)}<h4 class="grow" style="margin:0">${e.person.name}</h4><span class="num ${tone(e.score)}">${e.score ?? '–'}</span></div>
-    ${Object.entries(e.factors).filter(([, f]) => f.weight).map(([k, f]) => h`<div class="fac"><b>${FACTORS[k]}</b><b class="${tone(f.score)}">${f.score}</b><span class="soft sm">${k === 'commute' ? `${e.trips.length} regular trip${e.trips.length === 1 ? '' : 's'}` : f.note}</span><span class="bar ${tone(f.score)}"><i style="width:${f.score}%"></i></span></div>`)}
+    ${Object.entries(e.factors).filter(([, f]) => f.weight).map(([k, f]) => h`<div class="fac"><b>${FACTORS[k]}</b><b class="${tone(f.score)}">${f.score}</b><span class="soft sm">${k === 'commute' ? `${e.trips.length} regular trip${e.trips.length === 1 ? '' : 's'}` : f.note}${k === 'grocery' && f.far && h`<br>Closest: ${f.far.address}, ${f.far.mins} min ${f.far.how}`}${k === 'grocery' && f.missing && f.alts.length > 0 && h`<br>Nearby instead: ${f.alts.map(x => `${x.name} (${x.mins} min)`).join(', ')}`}</span><span class="bar ${tone(f.score)}"><i style="width:${f.score}%"></i></span></div>`)}
     ${e.trips.map(t => h`<div class="trip"><div class="row"><b class="grow">${t.label}</b><b class="${tone(t.score)}">${t.mins} min</b></div><div class="legs">${t.walkOnly ? 'Walk the whole way' : t.legs.map(l => h`${bullet(l.route)}<span>${l.from} to ${l.to}</span>`)}</div></div>`)}</div>`;
 }
 const bullet = r => { const [name, bg, fg] = graph.routes[r] || [r, '#666', '#fff']; return h`<span class="bullet" style="background:${bg};color:${fg}">${name}</span>`; };
@@ -267,10 +267,12 @@ function landlordSection(r) {
 }
 
 function nearSection(r, a) {
-  const st = nearestStations(graph, a, 4), x = r.nearby;
+  const st = nearestStations(graph, a, 4), x = r.nearby, shops = nearStores(a, bench.stores) || [];
   const list = (t, items) => h`<div><h4>${t}</h4><ul>${items.length ? items.slice(0, 4).map(i => h`<li><span>${i.name}</span><span>${i.mins} min</span></li>`) : h`<li>None within a mile</li>`}</ul></div>`;
   return h`<section class="sec"><h3>Around the block</h3><div class="near"><div><h4>Subway</h4><ul>${st.map(s => h`<li><span>${s.routes.slice().sort().map(bullet)} ${s.name}</span><span>${Math.round(s.mins)} min</span></li>`)}</ul></div>
-    ${x && [['Groceries', x.grocery], ['Gyms', x.gym], ['Churches and worship', x.church], ['Laundry', x.laundry], ['Pharmacies', x.pharmacy], ['Parks', x.park]].map(([t, l]) => list(t, l))}</div><p class="soft sm" style="margin-top:12px">Walking times are estimates. Places come from OpenStreetMap, which can miss some.</p></section>`;
+    <div><h4>Groceries</h4><ul>${shops.length ? shops.slice(0, 4).map(i => h`<li><span>${i.name}<br><span class="soft sm where">${i.address}</span></span><span>${i.mins} min</span></li>`) : h`<li>No big chain within a 25 min walk</li>`}</ul>
+      <a class="more" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('grocery stores near ' + a.label)}">See more on Google Maps</a></div>
+    ${x && [['Gyms', x.gym], ['Churches and worship', x.church], ['Pharmacies', x.pharmacy], ['Parks', x.park]].map(([t, l]) => list(t, l))}</div><p class="soft sm" style="margin-top:12px">Walking times are estimates. Groceries are well-known chains only, from Overture Maps. Other places come from OpenStreetMap, which can be out of date.</p></section>`;
 }
 
 function links(a, r) {
@@ -349,7 +351,7 @@ function editPerson(old, isMe = false) {
       <div class="two" style="margin-top:14px"><div><label for="p-stop">Longest walk to the subway</label><input id="p-stop" inputmode="numeric" value="${p.stationMax || ''}" placeholder="Minutes"></div><div><label for="p-lines">Which lines count</label><input id="p-lines" value="${p.lines || ''}" placeholder="Any, or A, C"></div></div>
       <label for="p-extra" style="margin-top:14px">Anything else, one per line</label><textarea id="p-extra" rows="2">${(p.extra || []).join('\n')}</textarea></div>
     <div><h3 style="margin-bottom:10px">What you want in walking distance</h3><div class="two"><div><label for="p-church">Church to find nearby</label><select id="p-church">${Object.entries(FAITHS).map(([k, [t]]) => h`<option value="${k}" ${k === (p.near.church || '') && 'selected'}>${t}</option>`)}</select></div>
-      <div><label for="p-gym">Gym</label><input id="p-gym" value="${p.near.gym || ''}" placeholder="Any, or Blink, Planet"></div><div><label for="p-grocery">Grocery store</label><input id="p-grocery" value="${p.near.grocery || ''}" placeholder="Any, or Aldi, Trader Joe’s"></div></div></div>
+      <div><label for="p-gym">Gym</label><input id="p-gym" value="${p.near.gym || ''}" placeholder="Any, or Blink, Planet"></div><div><label for="p-grocery">Preferred grocery store</label><input id="p-grocery" list="chains" value="${p.near.grocery || ''}" placeholder="Any, or pick one"><datalist id="chains">${[...new Set(bench.stores.map(s => s[0]))].map(c => h`<option value="${c}"></option>`)}</datalist></div></div></div>
     <div><h3 style="margin-bottom:10px">How much each thing matters</h3><div class="weights">${Object.entries(FACTORS).map(([k, t]) => h`<div><label for="w-${k}">${t}</label><select id="w-${k}">${['Skip it', 'A little', 'A lot', 'Top priority'].map((o, i) => h`<option value="${i}" ${i === (p.weights?.[k] ?? DEFAULT_WEIGHTS[k]) && 'selected'}>${o}</option>`)}</select></div>`)}</div></div>
     <p id="p-err" class="bad" role="alert"></p>
     <div class="row" style="flex-wrap:wrap"><button class="main">Save</button><button type="button" class="plain" data-x>Cancel</button>${old && h`<button type="button" class="plain" data-del>Remove ${p.name}</button>`}</div></form>`);
@@ -455,7 +457,7 @@ addEventListener('hashchange', () => { offerJoin(); offerGroup(); receive(); });
 
 // ---------- Start ----------
 try {
-  const [sub, b] = await Promise.all(['subway', 'benchmarks'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw r.status; return r.json(); })));
-  graph = buildGraph(sub); bench = b; current = best();
+  const [sub, b, shops] = await Promise.all(['subway', 'benchmarks', 'groceries'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw r.status; return r.json(); })));
+  graph = buildGraph(sub); bench = { ...b, stores: shops.stores }; current = best();
   draw(); offerJoin(); offerGroup(); receive(); connect();
 } catch (e) { console.error(e); $('#msg').textContent = 'The page couldn’t load its data files. Refresh, or run it with “npm start”.'; }

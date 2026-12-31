@@ -19,6 +19,7 @@ No accounts, API keys or build step. Data stays in the browser until someone sta
 | `firebase-rules.json` | The database's access rules, pasted into Firebase |
 | `js/store.js` | Saves, builds share links, and cleans data that arrives in one |
 | `js/app.js` | Draws the page |
+| `scripts/build-groceries.py` | Rebuilds the grocery chain list from Overture Maps. Re-run about once a month |
 | `scripts/build-data.py` | Rebuilds `data/` from the MTA and NYC Open Data. Re-run every few months |
 
 ## Two lists

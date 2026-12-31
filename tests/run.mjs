@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildGraph, trip, nearestStations } from '../js/transit.js';
-import { ramp, costs, buildingScore, landlordScore, scoreApt, nearestMatch } from '../js/score.js';
+import { ramp, costs, buildingScore, landlordScore, scoreApt, nearestMatch, nearStores } from '../js/score.js';
 import { parseListing, fromPage } from '../js/listing.js';
 import { clean, merge, records, putRecord, toLink, fromLink } from '../js/store.js';
 const read = f => JSON.parse(readFileSync(new URL('../data/' + f, import.meta.url)));
@@ -53,6 +53,15 @@ let pg = page({ u: 'https://streeteasy.com/building/bower/515', h: 'Bower #515',
 assert.deepEqual([pg.address, pg.unit, pg.rent, pg.beds], ['2683 Atlantic Avenue', '515', 3300, 2]);
 pg = page({ u: 'https://newyork.craigslist.org/brk/apa/d/x/1.html', h: '$4,200 / 3br - Sunny place (Bushwick)', g: '40.68969;-73.911632' }); assert.equal(pg.address, ''); assert.equal(pg.rent, 4200); assert.equal(pg.beds, 3); assert(pg.near);
 assert.equal(fromPage('#add=%7Bbroken'), null); assert.equal(clean({ apts: [{ link: 'javascript:alert(1)' }] }).apts[0].link, '');
+// Groceries: chains only, closest first, and "none on the list" is unknown rather than bad
+const shops = { ...bench, stores: read('groceries.json').stores }, near = nearStores(P.halsey, shops.stores);
+assert(near.length && near.every((s, i) => !i || s.mins >= near[i - 1].mins)); assert(!near.some(s => /your deal|deli|stereo/i.test(s.name)));
+const eater = w => [{ id: 'a', name: 'A', places: [], near: { grocery: w } }], sea = { lat: 40.56, lon: -73.88 };
+const eat = (p, w) => scoreApt(p, eater(w), g, shops).each[0].factors.grocery;
+assert(eat(P.halsey, '').score > 0); assert(!eat(sea, '')); assert.equal(eat(P.halsey, 'key food').hit.name, 'Key Food');
+const tj = eat(P.halsey, "Trader Joe's"); assert(tj.missing && !tj.hit && tj.far.mins > 20 && tj.alts.length === 3 && tj.score > 0 && tj.score < eat(P.halsey, 'Key Food').score); assert.equal(eat(P.halsey, 'Trader Joes').far.address, tj.far.address);
+assert(/isn’t a chain we track/.test(eat(P.halsey, 'Corner Store').note)); console.log('  trader joe’s from halsey:', tj.note, '|', tj.far.address, tj.far.mins + 'm |', tj.alts.map(x => x.name).join(', '), '| score', tj.score);
+console.log('  groceries near halsey:', near.slice(0, 4).map(s => `${s.name}, ${s.address} ${s.mins}m`).join(' | '));
 // "Just me" places are judged by one person, with the rent still split between everyone
 const solo = scoreApt({ rent: 3000, ...P.halsey }, people, g, bench, [people[0]]); assert.equal(solo.each.length, 1); assert.equal(solo.each[0].money, 1500); assert.equal(solo.flags.length, 0);
 // "Just me" places must never be in what gets shared

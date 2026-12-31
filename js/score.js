@@ -1,6 +1,7 @@
 // Turns facts into 0-100 scores. Pure functions: no network, no page, easy to test.
 // Rule: something we couldn't find is left out and lowers "coverage". It never counts as good or bad.
 import { trip, nearestLine } from './transit.js';
+import { walkMins } from './geo.js';
 
 const clamp = n => Math.max(0, Math.min(100, Math.round(n)));
 // Straight lines between [input, score] points.
@@ -41,6 +42,28 @@ export function costs(apt, people) {
 }
 
 const perWalk = m => ramp(m, [[5, 100], [10, 85], [20, 50], [35, 0]]);
+
+// Well-known grocery chains within a 25 minute walk, closest first. The list ships with the site (data/groceries.json).
+export function nearStores(p, stores) {
+  return stores?.map(([name, address, lat, lon]) => ({ name, address, lat, lon, mins: Math.round(walkMins(p, { lat, lon })) })).filter(s => s.mins <= 25).sort((a, b) => a.mins - b.mins);
+}
+
+// How well one person's grocery preference is met. "want" is a chain, several split by commas, or blank for any.
+//   Their store within a 25 min walk: scored on the walk.
+//   Not within a walk: say so, give the closest one by subway, and list what is nearby instead.
+//     That scores the better of the subway trip and 60% of the nearest alternative.
+//   No preference and no chain nearby: left out, because the list doesn't include independent stores.
+export function groceryFit(p, want, stores, graph) {
+  if (!stores) return null;
+  const near = nearStores(p, stores), words = (want || '').split(',').map(s => s.trim()).filter(Boolean), key = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!words.length) return near[0] ? { score: perWalk(near[0].mins), note: `${near[0].name}, ${near[0].mins} min walk`, hit: near[0], alts: near.slice(1, 3) } : null;
+  const mine = s => words.some(w => key(s).includes(key(w))), hit = near.find(s => mine(s.name)), others = near.filter(s => !mine(s.name)).slice(0, 3);
+  if (hit) return { score: perWalk(hit.mins), note: `${hit.name}, ${hit.mins} min walk`, hit, alts: [] };
+  const all = stores.filter(s => mine(s[0])).map(([name, address, lat, lon]) => ({ name, address, lat, lon, walk: walkMins(p, { lat, lon }) })).sort((a, b) => a.walk - b.walk).slice(0, 4);
+  const far = graph ? all.map(s => { const t = trip(graph, p, s); return { ...s, mins: t.mins, how: t.walkOnly ? 'walk' : 'by subway' }; }).sort((a, b) => a.mins - b.mins)[0] : null, wanted = words.join(' or ');
+  return { score: Math.max(far ? ramp(far.mins, [[15, 70], [30, 45], [60, 0]]) : 0, others[0] ? Math.round(perWalk(others[0].mins) * .6) : 0), hit: null, far, alts: others, missing: true,
+    note: all.length ? `No ${wanted} within a 25 min walk` : `${wanted} isn’t a chain we track` };
+}
 
 export function nearestMatch(list, kind, want) {
   if (!list) return undefined;                       // lookup failed
@@ -96,12 +119,14 @@ export function scorePerson(person, apt, people, graph, bench) {
     f.commute = { score: clamp(total / w), note: trips.map(t => `${t.label} ${t.mins} min`).join(', ') };
   }
   const near = {};
-  for (const kind of ['church', 'gym', 'grocery']) {
+  for (const kind of ['church', 'gym']) {
     if (kind === 'church' && !person.near?.church) continue;
     const hit = near[kind] = nearestMatch(r.nearby?.[kind], kind, person.near?.[kind]);
     if (hit === undefined) continue;
     f[kind] = hit ? { score: perWalk(hit.mins), note: `${hit.name}, ${hit.mins} min walk` } : { score: 0, note: 'None on the map within a mile' };
   }
+  const food = groceryFit(apt, person.near?.grocery, bench?.stores, graph);
+  if (food) { near.grocery = food.hit; f.grocery = food; }
   const musts = featureKeys(person).map(k => ({ name: featureName(k), v: hasFeature(apt, k) })).filter(m => m.v !== 'na');
   if (person.stationMax && graph) {
     const s = nearestLine(graph, apt, person.lines), ok = !!s && Math.round(s.mins) <= person.stationMax, which = person.lines ? `the ${person.lines.toUpperCase()}` : 'the subway';
