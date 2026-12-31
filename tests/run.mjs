@@ -53,6 +53,8 @@ let pg = page({ u: 'https://streeteasy.com/building/bower/515', h: 'Bower #515',
 assert.deepEqual([pg.address, pg.unit, pg.rent, pg.beds], ['2683 Atlantic Avenue', '515', 3300, 2]);
 pg = page({ u: 'https://newyork.craigslist.org/brk/apa/d/x/1.html', h: '$4,200 / 3br - Sunny place (Bushwick)', g: '40.68969;-73.911632' }); assert.equal(pg.address, ''); assert.equal(pg.rent, 4200); assert.equal(pg.beds, 3); assert(pg.near);
 assert.equal(fromPage('#add=%7Bbroken'), null); assert.equal(clean({ apts: [{ link: 'javascript:alert(1)' }] }).apts[0].link, '');
+// "Just me" places are judged by one person, with the rent still split between everyone
+const solo = scoreApt({ rent: 3000, ...P.halsey }, people, g, bench, [people[0]]); assert.equal(solo.each.length, 1); assert.equal(solo.each[0].money, 1500); assert.equal(solo.flags.length, 0);
 // "Just me" places must never be in what gets shared
 const both = { people: [{ id: 'a', name: 'A', moveIn: '2027-02-01' }], apts: [{ id: 'x', label: 'Shared' }, { id: 'y', label: 'Secret', notes: 'hush', mine: true }], gone: {} };
 assert.deepEqual(Object.keys(records(both)).sort(), ['a_x', 'p_a']); assert(!JSON.stringify(records(both)).includes('hush'));

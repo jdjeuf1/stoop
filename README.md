@@ -22,7 +22,7 @@ No accounts, API keys or build step. Data stays in the browser until someone sta
 | `scripts/build-data.py` | Rebuilds `data/` from the MTA and NYC Open Data. Re-run every few months |
 
 ## Two lists
-"Our group" is shared. "Just me" apartments carry a `mine` flag, are scored for everyone, and are left out of everything that gets sent (`records` and `toLink` in `js/store.js`) until someone presses "Share with the group".
+"Our group" is shared. "Just me" apartments carry a `mine` flag, are scored only for the roommate using that device (`state.me`), and are left out of everything that gets sent (`records` and `toLink` in `js/store.js`) until someone presses "Share with the group".
 
 ## Scoring rules
 - Missing information is left out and lowers "facts found". It never counts as good or bad.

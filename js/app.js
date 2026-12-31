@@ -26,11 +26,14 @@ const loading = new Set();
 let sync = null, syncTimer;
 const keep = () => { if (!save(state)) $('#msg').textContent = 'This browser would not save your changes.'; };
 const persist = () => { keep(); clearTimeout(syncTimer); syncTimer = setTimeout(() => sync?.changed(), 300); };
-// Two lists: "group" is shared, "mine" never leaves this device. Both are scored for everyone.
+// Two lists: "group" is shared and scored for everyone. "mine" never leaves this device and is scored only for you.
 const view = () => state.view === 'mine' ? 'mine' : 'group';
 const listOf = a => a.mine ? 'mine' : 'group';
 const best = () => state.apts.filter(a => listOf(a) === view()).map(a => [a.id, score(a).score ?? -1]).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
-const score = a => scoreApt(a, state.people, graph, bench);
+// Which roommate is using this device. Never shared.
+const me = () => state.people.find(p => p.id === state.me) || (state.people.length === 1 ? state.people[0] : null);
+const judges = a => a.mine ? [me()].filter(Boolean) : state.people;
+const score = a => scoreApt(a, state.people, graph, bench, judges(a));
 
 // ---------- Address box with suggestions, used for apartments and for each roommate's places ----------
 function addressBox(input, list, onPick) {
@@ -140,12 +143,13 @@ async function investigate(a) {
 function show(id) { current = id; const a = state.apts.find(x => x.id === id); if (a && listOf(a) !== view()) { state.view = listOf(a); keep(); } draw(); if (innerWidth < 900) $('#report').scrollIntoView({ block: 'start' }); }
 function drawLists() {
   for (const v of ['group', 'mine']) $('#v-' + v).setAttribute('aria-pressed', view() === v);
+  if (view() === 'mine' && me()) { put($('#where'), h`Only you see this list. Scored for ${me().name}. ${state.people.length > 1 && h`<button type="button" class="swap" data-do="who">Not you?</button>`}`); return; }
   $('#where').textContent = view() === 'mine' ? 'Only you see what you add here.' : state.group ? 'Everyone in your group sees what you add here.' : 'Shared once you start or join a group.';
 }
 function draw() { drawLists(); drawPeople(); drawApts(); drawReport(); }
 
 function drawPeople() {
-  put($('#people'), h`<h2>Roommates</h2>${state.people.map(p => h`<button class="item row" data-person="${p.id}">${face(p)}<span class="grow"><b>${p.name}</b><span class="soft sm">${p.maxRent ? `Up to ${money(p.maxRent)}` : 'No budget yet'}, ${p.places.length} place${p.places.length === 1 ? '' : 's'}</span>${p.moveIn && h`<br><span class="soft sm">Move in ${day(p.moveIn)}</span>`}</span></button>`)}
+  put($('#people'), h`<h2>Roommates</h2>${state.people.map(p => h`<button class="item row" data-person="${p.id}">${face(p)}<span class="grow"><b>${p.name}${p.id === me()?.id && state.people.length > 1 && ' (you)'}</b><span class="soft sm">${p.maxRent ? `Up to ${money(p.maxRent)}` : 'No budget yet'}, ${p.places.length} place${p.places.length === 1 ? '' : 's'}</span>${p.moveIn && h`<br><span class="soft sm">Move in ${day(p.moveIn)}</span>`}</span></button>`)}
     <button class="plain" data-person="new">Add ${state.people.length ? 'a roommate' : 'yourself'}</button>`);
 }
 
@@ -159,8 +163,13 @@ const short = a => title(a.label.split(',')[0]) + (a.unit ? ` #${a.unit}` : '');
 function drawReport() {
   const a = state.apts.find(x => x.id === current), el = $('#report');
   if (map) { map.remove(); map = null; }
+  if (view() === 'mine' && !me()) {
+    put(el, h`<div class="empty"><h2>Which one is you?</h2><p>Your own list is scored only against your budget, places and must-haves. This stays on this device.</p>
+      <div class="who">${state.people.map(p => h`<button class="plain row" data-me="${p.id}">${face(p)} ${p.name}</button>`)}<button class="plain" data-person="me">${state.people.length ? 'I’m not here yet' : 'Add yourself'}</button></div></div>`);
+    return;
+  }
   if (!a && view() === 'mine') {
-    put(el, h`<div class="empty"><h2>Your own list is empty</h2><p>Paste a link or address above to check a place privately. It’s scored for all of you, but the others won’t see it until you share it.</p></div>`);
+    put(el, h`<div class="empty"><h2>Your own list is empty</h2><p>Paste a link or address above to check a place privately. It’s scored against your own budget, places and must-haves, and the others won’t see it until you share it.</p></div>`);
     return;
   }
   if (!a) {
@@ -172,14 +181,14 @@ function drawReport() {
   }
   const s = score(a), r = a.report || {}, busy = loading.has(a.id), c = costs(a, state.people);
   put(el, h`<div class="lead"><div><h2>${short(a)}</h2><p class="soft">${[title(a.label.split(',').slice(1).join(',').trim()), a.zip, a.hood].filter(Boolean).join(', ')}${a.beds ? `, ${a.beds} bed` : ''}</p></div>
-      <div class="big ${tone(s.score)}">${s.score ?? '–'}<small>${s.score == null ? (state.people.length ? 'Not scored yet' : 'Add roommates to score') : `group match, ${s.coverage}% of facts found`}</small></div></div>
-    ${a.mine && h`<div class="private"><p><b>Only you can see this.</b> It’s saved on this device.</p><button class="main" data-do="publish">Share with the group</button></div>`}
+      <div class="big ${tone(s.score)}">${s.score ?? '–'}<small>${s.score == null ? (state.people.length ? 'Not scored yet' : 'Add roommates to score') : `${a.mine ? 'your' : 'group'} match, ${s.coverage}% of facts found`}</small></div></div>
+    ${a.mine && h`<div class="private"><p><b>Only you can see this,</b> and it’s scored just for you. Sharing it scores it for everyone.</p><button class="main" data-do="publish">Share with the group</button></div>`}
     ${busy && h`<p class="skel" role="status">Checking city records, the landlord’s other buildings and the neighborhood. This takes up to 30 seconds.</p>`}
     ${!busy && !a.report && h`<p class="skel">This one came from a roommate, so it hasn’t been looked up here yet. <button class="plain" data-do="refresh">Look it up</button></p>`}
     ${r.errors?.length > 0 && h`<p class="flags">Couldn’t reach ${r.errors.join(' or ')}. Those parts aren’t in the score. <button class="plain" data-do="refresh">Try again</button></p>`}
     ${s.flags.length > 0 && h`<ul class="flags">${s.flags.map(f => h`<li><b>${f}</b></li>`)}</ul>`}
     <div id="map" role="img" aria-label="Map of the apartment and the places nearest to it"></div>
-    ${state.people.length > 0 && h`<section class="sec"><h3>How it fits each of you</h3><div class="cards">${s.each.map(personCard)}</div></section>`}
+    ${state.people.length > 0 && h`<section class="sec"><h3>${a.mine ? 'How it fits you' : 'How it fits each of you'}</h3><div class="cards">${s.each.map(personCard)}</div></section>`}
     ${mustSection(a)}${moneySection(a, c)}${buildingSection(r, a)}${landlordSection(r)}${nearSection(r, a)}${tourSection(a)}
     <section class="sec"><h3>Notes and links</h3><div class="two"><div><label for="status">Where it stands</label><select id="status" data-edit="status">${['Looking', 'Tour booked', 'Toured', 'Applied', 'Approved', 'Passed'].map(o => h`<option ${o === a.status && 'selected'}>${o}</option>`)}</select></div></div>
       <label for="notes" style="margin-top:14px">Notes</label><textarea id="notes" data-edit="notes" rows="3">${a.notes}</textarea>
@@ -197,9 +206,9 @@ const bullet = r => { const [name, bg, fg] = graph.routes[r] || [r, '#666', '#ff
 const stats = list => h`<dl class="stats">${list.filter(Boolean).map(([k, v, t]) => h`<div><dt>${k}</dt><dd class="${t}">${v}</dd></div>`)}</dl>`;
 
 function mustSection(a) {
-  const keys = [...new Set(state.people.flatMap(featureKeys))]; if (!keys.length) return '';
+  const keys = [...new Set(judges(a).flatMap(featureKeys))]; if (!keys.length) return '';
   return h`<section class="sec"><h3>Must-haves to confirm</h3><p class="soft sm">Check the listing or ask on the tour. Anything unanswered stays out of the score.</p>
-    ${keys.map(k => { const v = hasFeature(a, k); return h`<div class="must"><span class="grow"><b>${featureName(k)}</b><br><span class="soft sm">${state.people.filter(p => featureKeys(p).includes(k)).map(p => p.name).join(', ')}</span></span>
+    ${keys.map(k => { const v = hasFeature(a, k); return h`<div class="must"><span class="grow"><b>${featureName(k)}</b><br><span class="soft sm">${judges(a).filter(p => featureKeys(p).includes(k)).map(p => p.name).join(', ')}</span></span>
       <span class="seg" role="group" aria-label="${featureName(k)}">${[['yes', 'Yes'], ['no', 'No'], ['na', 'Skip']].map(([o, t]) => h`<button id="h-${keys.indexOf(k)}-${o}" data-has="${k}" data-v="${o}" aria-pressed="${v === o}">${t}</button>`)}</span></div>`; })}</section>`;
 }
 
@@ -299,7 +308,9 @@ function redraw() {
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.apt) show(b.dataset.apt);
-  if (b.dataset.person) editPerson(state.people.find(p => p.id === b.dataset.person));
+  if (b.dataset.person) editPerson(state.people.find(p => p.id === b.dataset.person), b.dataset.person === 'me' || !state.people.length);
+  if (b.dataset.me) { state.me = b.dataset.me; keep(); current = best(); draw(); }
+  if (b.dataset.do === 'who') { state.me = ''; keep(); draw(); }
   const a = state.apts.find(x => x.id === current);
   if (b.dataset.has && a) { const { has: k, v } = b.dataset; a.has = { ...a.has }; if (a.has[k] === v) delete a.has[k]; else a.has[k] = v; a.updated = Date.now(); persist(); redraw(); }
   if (b.dataset.view) { state.view = b.dataset.view; keep(); $('#msg').textContent = ''; current = best(); draw(); }
@@ -322,7 +333,7 @@ function editTour() {
   dlg.onclose = () => { if (dlg.returnValue === 'yes') { state.tour = [...new Set($('#tq').value.split('\n').map(t => t.trim().slice(0, 200)).filter(Boolean))]; state.tourAt = Date.now(); persist(); draw(); } }; dlg.returnValue = ''; dlg.showModal();
 }
 
-function editPerson(old) {
+function editPerson(old, isMe = false) {
   const p = structuredClone(old || { id: uid(), name: '', maxRent: 0, places: [], near: {}, weights: { ...DEFAULT_WEIGHTS } });
   if (!p.places.length) p.places.push({ id: uid(), label: 'Work', perWeek: 5, max: 45 });
   const row = x => h`<div class="place" data-id="${x.id}"><div class="field"><label for="l${x.id}">Place</label><input id="l${x.id}" data-k="label" value="${x.label}" placeholder="Acting class"></div>
@@ -366,6 +377,7 @@ function editPerson(old) {
     } catch { err.textContent = 'The address service didn’t answer. Try saving again.'; return; } finally { save.disabled = false; }
     p.places = p.places.filter(x => x.address); p.updated = Date.now();
     const i = state.people.findIndex(x => x.id === p.id); i < 0 ? state.people.push(p) : state.people[i] = merge3(old, p, state.people[i]);   // keeps changes that arrived while this was open
+    if (isMe) state.me = p.id;
     persist(); dlg.close(); draw();
   };
   dlg.onclose = () => { dlg.onclick = null; }; dlg.showModal();

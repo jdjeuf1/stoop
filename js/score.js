@@ -127,8 +127,9 @@ export function scorePerson(person, apt, people, graph, bench) {
   return { score: got ? clamp(sum / got) : null, coverage: all ? Math.round(got / all * 100) : 0, factors: f, flags, trips, near, money, musts };
 }
 
-export function scoreApt(apt, people, graph, bench) {
-  const each = people.map(p => ({ person: p, ...scorePerson(p, apt, people, graph, bench) }));
+// "who" is whose criteria count. Rent is still split between all the people moving in.
+export function scoreApt(apt, people, graph, bench, who = people) {
+  const each = who.map(p => ({ person: p, ...scorePerson(p, apt, people, graph, bench) }));
   const ok = each.filter(e => e.score != null);
   return { each, score: ok.length ? clamp(ok.reduce((t, e) => t + e.score, 0) / ok.length) : null,
     coverage: each.length ? Math.round(each.reduce((t, e) => t + e.coverage, 0) / each.length) : 0,
