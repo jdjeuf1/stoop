@@ -1,0 +1,28 @@
+# Stoop
+
+Type a NYC address and see how it fits every roommate: cost each, commute, church, gym, groceries, must-haves, the building's city record and the landlord's track record.
+
+    npm start    # then open http://localhost:8080
+    npm test
+
+No accounts, keys, server or build step. Saved data stays in each person's browser, and roommates swap it with a link.
+
+## How it works
+| File | Job |
+|---|---|
+| `js/lookup.js` | Fetches addresses, city records and nearby places |
+| `js/transit.js` | Finds the fastest subway trip (Dijkstra's algorithm on the MTA schedule) |
+| `js/score.js` | Turns facts into 0-100 scores. The rules are all here |
+| `js/store.js` | Saves, builds share links, and cleans data that arrives in one |
+| `js/app.js` | Draws the page |
+| `scripts/build-data.py` | Rebuilds `data/` from the MTA and NYC Open Data. Re-run every few months |
+
+## Scoring rules
+- Missing information is left out and lowers "facts found". It never counts as good or bad.
+- A building with no city file at all is "no track record", not perfect.
+- The landlord score compares hazardous violations per 100 homes, across every building registered to the same company, with the borough's rate. The borough rate counts homes in buildings of 3 or more, so treat it as a close guide.
+
+## Limits
+- Subway times are weekday daytime estimates without buses, PATH, LIRR or live delays.
+- StreetEasy can't be read automatically, so rent and features are typed in or pasted.
+- Real names, budgets and addresses belong in `private/` (ignored by git), never in the code.
