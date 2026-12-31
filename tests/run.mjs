@@ -60,7 +60,12 @@ const eater = w => [{ id: 'a', name: 'A', places: [], near: { grocery: w } }], s
 const eat = (p, w) => scoreApt(p, eater(w), g, shops).each[0].factors.grocery;
 assert(eat(P.halsey, '').score > 0); assert(!eat(sea, '')); assert.equal(eat(P.halsey, 'key food').hit.name, 'Key Food');
 const tj = eat(P.halsey, "Trader Joe's"); assert(tj.missing && !tj.hit && tj.picks[0].mins > 20 && tj.picks[0].how === 'by subway' && tj.alts.length === 3 && tj.score < eat(P.halsey, 'Key Food').score); assert.equal(eat(P.halsey, 'Trader Joes').picks[0].address, tj.picks[0].address);
-const many = eat(P.halsey, "Trader Joe's, Aldi, Key Food, Corner Shop"); assert.equal(many.picks.length, 4, 'every pick is reported'); assert.equal(many.picks[0].name, 'Key Food'); assert.equal(many.score, eat(P.halsey, 'Key Food').score, 'the closest pick sets the score'); assert(many.picks[3].unknown);
+const many = eat(P.halsey, "Trader Joe's, Aldi, Key Food, Corner Shop"), alone = w => eat(P.halsey, w).picks[0].score;
+assert.equal(many.picks.length, 4, 'every pick is reported'); assert.equal(many.picks[0].name, 'Key Food'); assert(many.picks[3].unknown);
+assert(Math.abs(many.score - (alone('Key Food') + alone('Aldi') + alone("Trader Joe's")) / 3) <= 1, 'picks are averaged, unknown ones left out');
+const walker = w => scoreApt(P.halsey, [{ ...eater('Key Food')[0], walk: w }], g, shops).each[0].factors.grocery; assert(walker(8).missing && walker(9).hit, 'each person sets their own limit'); assert(walker(30).score > walker(12).score);
+assert.equal(clean({ people: [{ walk: 12 }] }).people[0].walk, 12); assert(!('walk' in clean({ people: [{ walk: 900 }] }).people[0]));
+console.log('  key food, trader joe’s, aldi:', [alone('Key Food'), alone("Trader Joe's"), alone('Aldi')].join(', '), '=>', many.score);
 console.log('  groceries near halsey:', near.slice(0, 4).map(s => `${s.name}, ${s.address} ${s.mins}m`).join(' | '));
 // "Just me" places are judged by one person, with the rent still split between everyone
 const solo = scoreApt({ rent: 3000, ...P.halsey }, people, g, bench, [people[0]]); assert.equal(solo.each.length, 1); assert.equal(solo.each[0].money, 1500); assert.equal(solo.flags.length, 0);

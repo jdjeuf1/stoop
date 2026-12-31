@@ -41,33 +41,39 @@ export function costs(apt, people) {
     upfront: Math.round(rent * 2 + fee), upfrontEach: Math.round((rent * 2 + fee) / n), income: rent * 40 };
 }
 
-const perWalk = m => ramp(m, [[5, 100], [10, 85], [20, 50], [35, 0]]);
+// Walking distance is each person's own call. At 17: 5 min scores 100, 17 min scores 60, 27 min scores 0.
+export const WALK = 17;
+export const walkLimit = p => +p?.walk || WALK;
+const perWalk = (m, limit = WALK) => ramp(m, [[limit * .3, 100], [limit, 60], [limit * 1.6, 0]]);
 
-// Well-known grocery chains within a 25 minute walk, closest first. The list ships with the site (data/groceries.json).
-export function nearStores(p, stores) {
-  return stores?.map(([name, address, lat, lon]) => ({ name, address, lat, lon, mins: Math.round(walkMins(p, { lat, lon })) })).filter(s => s.mins <= 25).sort((a, b) => a.mins - b.mins);
+// Well-known grocery chains in walking distance, closest first. The list ships with the site (data/groceries.json).
+export function nearStores(p, stores, limit = WALK) {
+  return stores?.map(([name, address, lat, lon]) => ({ name, address, lat, lon, mins: Math.round(walkMins(p, { lat, lon })) })).filter(s => s.mins < limit).sort((a, b) => a.mins - b.mins);
 }
 
 // How well one person's grocery preferences are met. "want" is their chains split by commas, or blank for any.
-// Every chain they picked is looked up and shown. The score uses whichever suits them best:
-//   a picked store within a 25 min walk: scored on the closest one's walk
-//   none of them within a walk: the better of the quickest trip to one, or 60% of the nearest other store
-//   nothing picked and no chain nearby: left out, because the list doesn't include independent stores
-export function groceryFit(p, want, stores, graph) {
+// Every chain they picked is looked up, shown and scored, and the scores are averaged:
+//   in walking distance: scored on the walk
+//   too far to walk: scored on the quickest trip there
+//   not a chain we track: shown, but left out of the average
+// If none are walkable, 60% of the nearest other store's score counts instead when that's higher.
+// Nothing picked and no chain nearby: left out, because the list doesn't include independent stores.
+export function groceryFit(p, want, stores, graph, limit = WALK) {
   if (!stores) return null;
-  const near = nearStores(p, stores), words = (want || '').split(',').map(s => s.trim()).filter(Boolean), key = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!words.length) return near[0] ? { score: perWalk(near[0].mins), note: `${near[0].name}, ${near[0].mins} min walk`, hit: near[0], picks: [], alts: [] } : null;
+  const near = nearStores(p, stores, limit), words = (want || '').split(',').map(s => s.trim()).filter(Boolean), key = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!words.length) return near[0] ? { score: perWalk(near[0].mins, limit), note: `${near[0].name}, ${near[0].mins} min walk`, hit: near[0], picks: [], alts: [] } : null;
   const is = (s, w) => key(s).includes(key(w));
   const picks = words.map(w => {
-    const close = near.find(s => is(s.name, w)); if (close) return { ...close, how: 'walk', near: true };
+    const close = near.find(s => is(s.name, w)); if (close) return { ...close, how: 'walk', near: true, score: perWalk(close.mins, limit) };
     const few = stores.filter(s => is(s[0], w)).map(([name, address, lat, lon]) => ({ name, address, lat, lon, walk: walkMins(p, { lat, lon }) })).sort((a, b) => a.walk - b.walk).slice(0, 4);
     const far = graph && few.map(s => { const t = trip(graph, p, s); return { ...s, mins: t.mins, how: t.walkOnly ? 'walk' : 'by subway' }; }).sort((a, b) => a.mins - b.mins)[0];
-    return far || { name: w, unknown: true };
+    return far ? { ...far, score: ramp(far.mins, [[15, 60], [30, 40], [60, 0]]) } : { name: w, unknown: true };
   }).sort((a, b) => (b.near || 0) - (a.near || 0) || (a.mins ?? 999) - (b.mins ?? 999));
-  const hit = picks.find(s => s.near) || null;
-  if (hit) return { score: perWalk(hit.mins), hit, picks, alts: [] };
-  const alts = near.filter(s => !words.some(w => is(s.name, w))).slice(0, 3), far = picks.find(s => s.mins);
-  return { score: Math.max(far ? ramp(far.mins, [[15, 70], [30, 45], [60, 0]]) : 0, alts[0] ? Math.round(perWalk(alts[0].mins) * .6) : 0), hit: null, picks, alts, missing: true };
+  const hit = picks.find(s => s.near) || null, scored = picks.filter(s => !s.unknown);
+  const alts = hit ? [] : near.filter(s => !words.some(w => is(s.name, w))).slice(0, 3);
+  if (!scored.length && !alts.length) return null;
+  const average = scored.length ? clamp(scored.reduce((t, s) => t + s.score, 0) / scored.length) : 0;
+  return { score: hit ? average : Math.max(average, alts[0] ? Math.round(perWalk(alts[0].mins, limit) * .6) : 0), hit, picks, alts, missing: !hit };
 }
 
 export function nearestMatch(list, kind, want) {
@@ -128,9 +134,9 @@ export function scorePerson(person, apt, people, graph, bench) {
     if (kind === 'church' && !person.near?.church) continue;
     const hit = near[kind] = nearestMatch(r.nearby?.[kind], kind, person.near?.[kind]);
     if (hit === undefined) continue;
-    f[kind] = hit ? { score: perWalk(hit.mins), note: `${hit.name}, ${hit.mins} min walk` } : { score: 0, note: 'None on the map within a mile' };
+    f[kind] = hit ? { score: perWalk(hit.mins, walkLimit(person)), note: `${hit.name}, ${hit.mins} min walk` } : { score: 0, note: 'None on the map within a mile' };
   }
-  const food = groceryFit(apt, person.near?.grocery, bench?.stores, graph);
+  const food = groceryFit(apt, person.near?.grocery, bench?.stores, graph, walkLimit(person));
   if (food) { near.grocery = food.hit; f.grocery = food; }
   const musts = featureKeys(person).map(k => ({ name: featureName(k), v: hasFeature(apt, k) })).filter(m => m.v !== 'na');
   if (person.stationMax && graph) {

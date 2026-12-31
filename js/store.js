@@ -25,6 +25,7 @@ const id = v => /^[\w-]{1,40}$/.test(v) ? v : uid();
 export function clean(d) {
   const people = (Array.isArray(d?.people) ? d.people : []).slice(0, 12).map(p => ({
     id: id(p.id), name: str(p.name, 40), maxRent: num(p.maxRent), updated: num(p.updated),
+    ...(num(p.walk) >= 3 && num(p.walk) <= 60 && { walk: Math.round(num(p.walk)) }),
     ...(isDay(p.moveIn) && { moveIn: p.moveIn }),
     places: (Array.isArray(p.places) ? p.places : []).slice(0, 12).map(x => ({ id: id(x.id), label: str(x.label, 40), address: str(x.address), lat: num(x.lat), lon: num(x.lon), perWeek: num(x.perWeek) || 1, max: num(x.max) || 45 })),
     near: { church: str(p.near?.church, 30), gym: str(p.near?.gym), grocery: str(p.near?.grocery, 800) },

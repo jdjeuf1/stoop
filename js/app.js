@@ -1,7 +1,7 @@
 import { parseListing, fromPage, bookmarklet } from './listing.js';
 import { searchAddress, searchBuildingName, addressAt, building, landlord, nearby } from './lookup.js';
 import { buildGraph, nearestStations } from './transit.js';
-import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, nearStores, featureKeys, featureName, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
+import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, nearStores, featureKeys, featureName, WALK, walkLimit, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
 import { load, save, toLink, fromLink, merge, uid, records, putRecord } from './store.js';
 import { startSync, newSecret, isSecret, merge3 } from './sync.js';
 import { DATABASE } from './config.js';
@@ -270,12 +270,12 @@ function landlordSection(r) {
 }
 
 function nearSection(r, a) {
-  const st = nearestStations(graph, a, 4), x = r.nearby, shops = nearStores(a, bench.stores) || [];
+  const st = nearestStations(graph, a, 4), x = r.nearby, who = judges(a), shops = nearStores(a, bench.stores, Math.max(WALK * !who.length, ...who.map(walkLimit))) || [];
   const list = (t, items) => h`<div><h4>${t}</h4><ul>${items.length ? items.slice(0, 4).map(i => h`<li><span>${i.name}</span><span>${i.mins} min walk</span></li>`) : h`<li>None within a mile</li>`}</ul></div>`;
   return h`<section class="sec"><h3>Around the block</h3><div class="near"><div><h4>Subway</h4><ul>${st.map(s => h`<li><span>${s.routes.slice().sort().map(bullet)} ${s.name}</span><span>${Math.round(s.mins)} min walk</span></li>`)}</ul></div>
-    <div><h4>Groceries</h4><ul>${shops.length ? shops.slice(0, 4).map(i => h`<li><span>${i.name}<br><span class="soft sm where">${i.address}</span></span><span>${i.mins} min walk</span></li>`) : h`<li>No big chain within a 25 min walk</li>`}</ul>
+    <div><h4>Groceries</h4><ul>${shops.length ? shops.slice(0, 4).map(i => h`<li><span>${i.name}<br><span class="soft sm where">${i.address}</span></span><span>${i.mins} min walk</span></li>`) : h`<li>No big chain in walking distance</li>`}</ul>
       <a class="more" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('grocery stores near ' + a.label)}">See more on Google Maps</a></div>
-    ${x && [['Gyms', x.gym], ['Churches and worship', x.church], ['Pharmacies', x.pharmacy], ['Parks', x.park]].map(([t, l]) => list(t, l))}</div><p class="soft sm" style="margin-top:12px">Walking times are estimates. Groceries are well-known chains only, from Overture Maps. Other places come from OpenStreetMap, which can be out of date.</p></section>`;
+    ${x && [['Gyms', x.gym], who.some(p => p.near?.church) && ['Churches', x.church], ['Pharmacies', x.pharmacy], ['Parks', x.park]].filter(Boolean).map(([t, l]) => list(t, l))}</div><p class="soft sm" style="margin-top:12px">Walking times are estimates. Groceries are well-known chains only, from Overture Maps. Other places come from OpenStreetMap, which can be out of date.</p></section>`;
 }
 
 function links(a, r) {
@@ -343,20 +343,24 @@ function editTour() {
 function editPerson(old, isMe = false) {
   const p = structuredClone(old || { id: uid(), name: '', maxRent: 0, places: [], near: {}, weights: { ...DEFAULT_WEIGHTS } });
   if (!p.places.length) p.places.push({ id: uid(), label: 'Work', perWeek: 5, max: 45 });
+  const weight = k => h`<select id="w-${k}">${['Skip it', 'A little', 'A lot', 'Top priority'].map((o, i) => h`<option value="${i}" ${i === (p.weights?.[k] ?? DEFAULT_WEIGHTS[k]) && 'selected'}>${o}</option>`)}</select>`;
   const row = x => h`<div class="place" data-id="${x.id}"><div class="field"><label for="l${x.id}">Place</label><input id="l${x.id}" data-k="label" value="${x.label}" placeholder="Acting class"></div>
     <div class="field"><label for="a${x.id}">Address</label><input id="a${x.id}" data-k="address" value="${x.address || ''}" placeholder="Start typing an NYC address"><ul class="hits" hidden></ul></div>
     <div class="field"><label for="w${x.id}">Trips a week</label><input id="w${x.id}" data-k="perWeek" inputmode="numeric" value="${x.perWeek}"></div><div class="field"><label for="m${x.id}">Max minutes</label><input id="m${x.id}" data-k="max" inputmode="numeric" value="${x.max}"></div>
     <button type="button" class="plain" data-drop aria-label="Remove this place">✕</button></div>`;
   put(dlg, h`<form><h2>${old ? p.name : 'Add a roommate'}</h2>
     <div class="two"><div><label for="p-name">Name</label><input id="p-name" value="${p.name}" required maxlength="40"></div><div><label for="p-rent">Most you’d pay a month, with utilities</label><input id="p-rent" inputmode="numeric" value="${p.maxRent || ''}" placeholder="$1,500"></div><div><label for="p-move">Ideal move-in date</label><input id="p-move" type="date" value="${p.moveIn || ''}"></div></div>
-    <div><h3>Places you go every week</h3><p class="soft sm">Work, classes, a church you already attend, family.</p><div id="places">${p.places.map(row)}</div><button type="button" class="plain" id="more" style="margin-top:12px">Add a place</button></div>
+    <div><h3>Places you go every week</h3><p class="soft sm">Work, classes, your church, family. Anywhere with an address.</p><div id="places">${p.places.map(row)}</div><button type="button" class="plain" id="more" style="margin-top:12px">Add a place</button></div>
     <div><h3 style="margin-bottom:10px">Must-haves</h3><div class="checks">${Object.entries(FEATURES).map(([k, t]) => h`<label><input type="checkbox" value="${k}" ${p.must?.includes(k) && 'checked'}> ${t}</label>`)}</div>
       <div class="two" style="margin-top:14px"><div><label for="p-stop">Longest walk to the subway</label><input id="p-stop" inputmode="numeric" value="${p.stationMax || ''}" placeholder="Minutes"></div><div><label for="p-lines">Which lines count</label><input id="p-lines" value="${p.lines || ''}" placeholder="Any, or A, C"></div></div>
       <label for="p-extra" style="margin-top:14px">Anything else, one per line</label><textarea id="p-extra" rows="2">${(p.extra || []).join('\n')}</textarea></div>
-    <div><h3 style="margin-bottom:10px">What you want in walking distance</h3><div class="two"><div><label for="p-church">Church to find nearby</label><select id="p-church">${Object.entries(FAITHS).map(([k, [t]]) => h`<option value="${k}" ${k === (p.near.church || '') && 'selected'}>${t}</option>`)}</select></div>
+    <div><h3 style="margin-bottom:10px">What you want in walking distance</h3><div class="two"><div><label for="p-walk">Walking distance is under this many minutes</label><input id="p-walk" inputmode="numeric" value="${p.walk || WALK}"></div>
       <div><label for="p-gym">Gym</label><input id="p-gym" value="${p.near.gym || ''}" placeholder="Any, or Blink, Planet"></div></div></div>
     <div><label for="p-shop">Preferred grocery stores</label><p class="soft sm" style="margin-bottom:8px">Pick as many as you like, or none if any store works.</p><div class="chips" id="shops"></div><select id="p-shop"></select></div>
-    <div><h3 style="margin-bottom:10px">How much each thing matters</h3><div class="weights">${Object.entries(FACTORS).map(([k, t]) => h`<div><label for="w-${k}">${t}</label><select id="w-${k}">${['Skip it', 'A little', 'A lot', 'Top priority'].map((o, i) => h`<option value="${i}" ${i === (p.weights?.[k] ?? DEFAULT_WEIGHTS[k]) && 'selected'}>${o}</option>`)}</select></div>`)}</div></div>
+    <div class="checks extra"><label><input type="checkbox" id="p-churchon" ${p.near.church && 'checked'}> Look for a church nearby and count it in my score</label>
+      <div class="two" id="churchbox" ${!p.near.church && 'hidden'}><div><label for="p-church">What kind</label><select id="p-church">${Object.entries(FAITHS).filter(([k]) => k).map(([k, [t]]) => h`<option value="${k}" ${k === (p.near.church || 'christian') && 'selected'}>${t}</option>`)}</select></div>
+      <div><label for="w-church">How much it matters</label>${weight('church')}</div></div><p class="soft sm">Already have a church? Add it under “Places you go every week” instead.</p></div>
+    <div><h3 style="margin-bottom:10px">How much each thing matters</h3><div class="weights">${Object.entries(FACTORS).filter(([k]) => k !== 'church').map(([k, t]) => h`<div><label for="w-${k}">${t}</label>${weight(k)}</div>`)}</div></div>
     <p id="p-err" class="bad" role="alert"></p>
     <div class="row" style="flex-wrap:wrap"><button class="main">Save</button><button type="button" class="plain" data-x>Cancel</button>${old && h`<button type="button" class="plain" data-del>Remove ${p.name}</button>`}</div></form>`);
   // Grocery stores: choosing one from the menu adds a chip, and tapping the chip removes it.
@@ -367,6 +371,7 @@ function editPerson(old, isMe = false) {
     put($('#p-shop'), h`<option value="">${shops.length ? 'Add another store' : 'Choose a store'}</option>${chains.filter(c => !shops.includes(c)).map(c => h`<option>${c}</option>`)}`);
   };
   drawShops();
+  $('#p-churchon').onchange = e => { $('#churchbox').hidden = !e.target.checked; };
   $('#p-shop').onchange = e => { if (e.target.value) { shops.push(e.target.value); drawShops(); } };
   const wire = el => { const x = p.places.find(q => q.id === el.dataset.id); addressBox(el.querySelector('[data-k=address]'), el.querySelector('.hits'), hit => { if (hit) Object.assign(x, { address: hit.label, lat: hit.lat, lon: hit.lon }); else { x.lat = 0; x.lon = 0; } }); };
   dlg.querySelectorAll('.place').forEach(wire);
@@ -380,9 +385,10 @@ function editPerson(old, isMe = false) {
   dlg.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const err = $('#p-err'), save = dlg.querySelector('.main'); err.textContent = '';
     p.name = $('#p-name').value.trim(); p.maxRent = n($('#p-rent').value); if ($('#p-move').value) p.moveIn = $('#p-move').value; else delete p.moveIn;
-    p.near = { church: $('#p-church').value, gym: $('#p-gym').value.trim(), grocery: shops.join(', ') };
+    p.near = { church: $('#p-churchon').checked ? $('#p-church').value : '', gym: $('#p-gym').value.trim(), grocery: shops.join(', ') };
     p.weights = Object.fromEntries(Object.keys(FACTORS).map(k => [k, +$('#w-' + k).value]));
-    p.must = [...dlg.querySelectorAll('.checks input:checked')].map(x => x.value); p.stationMax = n($('#p-stop').value); p.lines = $('#p-lines').value.trim().slice(0, 30);
+    const walk = Math.min(60, Math.max(3, Math.round(n($('#p-walk').value)) || WALK)); if (walk === WALK) delete p.walk; else p.walk = walk;
+    p.must = [...dlg.querySelectorAll('.checks:not(.extra) input:checked')].map(x => x.value); p.stationMax = n($('#p-stop').value); p.lines = $('#p-lines').value.trim().slice(0, 30);
     p.extra = [...new Set($('#p-extra').value.split('\n').map(t => t.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);
     save.disabled = true;
     try {
