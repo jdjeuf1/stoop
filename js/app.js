@@ -201,8 +201,11 @@ function drawReport() {
 
 function personCard(e) {
   return h`<div><div class="row">${face(e.person)}<h4 class="grow" style="margin:0">${e.person.name}</h4><span class="num ${tone(e.score)}">${e.score ?? '–'}</span></div>
-    ${Object.entries(e.factors).filter(([, f]) => f.weight).map(([k, f]) => h`<div class="fac"><b>${FACTORS[k]}</b><b class="${tone(f.score)}">${f.score}</b><span class="soft sm">${k === 'commute' ? `${e.trips.length} regular trip${e.trips.length === 1 ? '' : 's'}` : f.note}${k === 'grocery' && f.far && h`<br>Closest: ${f.far.address}, ${f.far.mins} min ${f.far.how}`}${k === 'grocery' && f.missing && f.alts.length > 0 && h`<br>Nearby instead: ${f.alts.map(x => `${x.name} (${x.mins} min)`).join(', ')}`}</span><span class="bar ${tone(f.score)}"><i style="width:${f.score}%"></i></span></div>`)}
+    ${Object.entries(e.factors).filter(([, f]) => f.weight).map(([k, f]) => h`<div class="fac"><b>${FACTORS[k]}</b><b class="${tone(f.score)}">${f.score}</b><span class="soft sm">${k === 'commute' ? `${e.trips.length} regular trip${e.trips.length === 1 ? '' : 's'}` : f.note}${k === 'grocery' && shopLines(f)}</span><span class="bar ${tone(f.score)}"><i style="width:${f.score}%"></i></span></div>`)}
     ${e.trips.map(t => h`<div class="trip"><div class="row"><b class="grow">${t.label}</b><b class="${tone(t.score)}">${t.mins} min</b></div><div class="legs">${t.walkOnly ? 'Walk the whole way' : t.legs.map(l => h`${bullet(l.route)}<span>${l.from} to ${l.to}</span>`)}</div></div>`)}</div>`;
+}
+function shopLines(f) {
+  return h`${f.picks.map(s => h`<span class="shop"><b>${s.name}</b> ${s.unknown ? 'isn’t a chain we track' : s.near ? `${s.mins} min walk` : `not in walking distance. Closest: ${s.address}, ${s.mins} min ${s.how}`}</span>`)}${f.missing && f.alts.length > 0 && h`<span class="shop">Nearby instead: ${f.alts.map(x => `${x.name}, ${x.mins} min walk`).join('; ')}</span>`}`;
 }
 const bullet = r => { const [name, bg, fg] = graph.routes[r] || [r, '#666', '#fff']; return h`<span class="bullet" style="background:${bg};color:${fg}">${name}</span>`; };
 const stats = list => h`<dl class="stats">${list.filter(Boolean).map(([k, v, t]) => h`<div><dt>${k}</dt><dd class="${t}">${v}</dd></div>`)}</dl>`;
@@ -268,9 +271,9 @@ function landlordSection(r) {
 
 function nearSection(r, a) {
   const st = nearestStations(graph, a, 4), x = r.nearby, shops = nearStores(a, bench.stores) || [];
-  const list = (t, items) => h`<div><h4>${t}</h4><ul>${items.length ? items.slice(0, 4).map(i => h`<li><span>${i.name}</span><span>${i.mins} min</span></li>`) : h`<li>None within a mile</li>`}</ul></div>`;
-  return h`<section class="sec"><h3>Around the block</h3><div class="near"><div><h4>Subway</h4><ul>${st.map(s => h`<li><span>${s.routes.slice().sort().map(bullet)} ${s.name}</span><span>${Math.round(s.mins)} min</span></li>`)}</ul></div>
-    <div><h4>Groceries</h4><ul>${shops.length ? shops.slice(0, 4).map(i => h`<li><span>${i.name}<br><span class="soft sm where">${i.address}</span></span><span>${i.mins} min</span></li>`) : h`<li>No big chain within a 25 min walk</li>`}</ul>
+  const list = (t, items) => h`<div><h4>${t}</h4><ul>${items.length ? items.slice(0, 4).map(i => h`<li><span>${i.name}</span><span>${i.mins} min walk</span></li>`) : h`<li>None within a mile</li>`}</ul></div>`;
+  return h`<section class="sec"><h3>Around the block</h3><div class="near"><div><h4>Subway</h4><ul>${st.map(s => h`<li><span>${s.routes.slice().sort().map(bullet)} ${s.name}</span><span>${Math.round(s.mins)} min walk</span></li>`)}</ul></div>
+    <div><h4>Groceries</h4><ul>${shops.length ? shops.slice(0, 4).map(i => h`<li><span>${i.name}<br><span class="soft sm where">${i.address}</span></span><span>${i.mins} min walk</span></li>`) : h`<li>No big chain within a 25 min walk</li>`}</ul>
       <a class="more" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('grocery stores near ' + a.label)}">See more on Google Maps</a></div>
     ${x && [['Gyms', x.gym], ['Churches and worship', x.church], ['Pharmacies', x.pharmacy], ['Parks', x.park]].map(([t, l]) => list(t, l))}</div><p class="soft sm" style="margin-top:12px">Walking times are estimates. Groceries are well-known chains only, from Overture Maps. Other places come from OpenStreetMap, which can be out of date.</p></section>`;
 }
@@ -351,22 +354,33 @@ function editPerson(old, isMe = false) {
       <div class="two" style="margin-top:14px"><div><label for="p-stop">Longest walk to the subway</label><input id="p-stop" inputmode="numeric" value="${p.stationMax || ''}" placeholder="Minutes"></div><div><label for="p-lines">Which lines count</label><input id="p-lines" value="${p.lines || ''}" placeholder="Any, or A, C"></div></div>
       <label for="p-extra" style="margin-top:14px">Anything else, one per line</label><textarea id="p-extra" rows="2">${(p.extra || []).join('\n')}</textarea></div>
     <div><h3 style="margin-bottom:10px">What you want in walking distance</h3><div class="two"><div><label for="p-church">Church to find nearby</label><select id="p-church">${Object.entries(FAITHS).map(([k, [t]]) => h`<option value="${k}" ${k === (p.near.church || '') && 'selected'}>${t}</option>`)}</select></div>
-      <div><label for="p-gym">Gym</label><input id="p-gym" value="${p.near.gym || ''}" placeholder="Any, or Blink, Planet"></div><div><label for="p-grocery">Preferred grocery store</label><input id="p-grocery" list="chains" value="${p.near.grocery || ''}" placeholder="Any, or pick one"><datalist id="chains">${[...new Set(bench.stores.map(s => s[0]))].map(c => h`<option value="${c}"></option>`)}</datalist></div></div></div>
+      <div><label for="p-gym">Gym</label><input id="p-gym" value="${p.near.gym || ''}" placeholder="Any, or Blink, Planet"></div></div></div>
+    <div><label for="p-shop">Preferred grocery stores</label><p class="soft sm" style="margin-bottom:8px">Pick as many as you like, or none if any store works.</p><div class="chips" id="shops"></div><select id="p-shop"></select></div>
     <div><h3 style="margin-bottom:10px">How much each thing matters</h3><div class="weights">${Object.entries(FACTORS).map(([k, t]) => h`<div><label for="w-${k}">${t}</label><select id="w-${k}">${['Skip it', 'A little', 'A lot', 'Top priority'].map((o, i) => h`<option value="${i}" ${i === (p.weights?.[k] ?? DEFAULT_WEIGHTS[k]) && 'selected'}>${o}</option>`)}</select></div>`)}</div></div>
     <p id="p-err" class="bad" role="alert"></p>
     <div class="row" style="flex-wrap:wrap"><button class="main">Save</button><button type="button" class="plain" data-x>Cancel</button>${old && h`<button type="button" class="plain" data-del>Remove ${p.name}</button>`}</div></form>`);
+  // Grocery stores: choosing one from the menu adds a chip, and tapping the chip removes it.
+  let shops = (p.near.grocery || '').split(',').map(t => t.trim()).filter(Boolean);
+  const chains = [...new Set(bench.stores.map(s => s[0]))].sort((a, b) => a.localeCompare(b));
+  const drawShops = () => {
+    put($('#shops'), shops.map((t, i) => h`<button type="button" class="chip" data-shop="${i}" aria-label="Remove ${t}">${t} <span aria-hidden="true">✕</span></button>`));
+    put($('#p-shop'), h`<option value="">${shops.length ? 'Add another store' : 'Choose a store'}</option>${chains.filter(c => !shops.includes(c)).map(c => h`<option>${c}</option>`)}`);
+  };
+  drawShops();
+  $('#p-shop').onchange = e => { if (e.target.value) { shops.push(e.target.value); drawShops(); } };
   const wire = el => { const x = p.places.find(q => q.id === el.dataset.id); addressBox(el.querySelector('[data-k=address]'), el.querySelector('.hits'), hit => { if (hit) Object.assign(x, { address: hit.label, lat: hit.lat, lon: hit.lon }); else { x.lat = 0; x.lon = 0; } }); };
   dlg.querySelectorAll('.place').forEach(wire);
   $('#more').onclick = () => { const x = { id: uid(), label: '', perWeek: 1, max: 45 }; p.places.push(x); $('#places').insertAdjacentHTML('beforeend', esc(row(x))); wire($('#places').lastElementChild); $('#l' + x.id).focus(); };
   dlg.onclick = e => {
     const drop = e.target.closest('[data-drop]'); if (drop) { const el = drop.closest('.place'); p.places = p.places.filter(x => x.id !== el.dataset.id); el.remove(); }
+    const chip = e.target.closest('[data-shop]'); if (chip) { shops.splice(+chip.dataset.shop, 1); drawShops(); $('#p-shop').focus(); }
     if (e.target.closest('[data-x]')) dlg.close();
     if (e.target.closest('[data-del]')) { dlg.close(); setTimeout(() => ask(`Remove ${p.name}?`, state.group ? 'They disappear for everyone in your group.' : 'Their places and preferences will be deleted from this browser.', 'Remove', () => { state.people = state.people.filter(x => x.id !== p.id); state.gone = { ...state.gone, ['p_' + p.id]: Date.now() }; persist(); draw(); })); }
   };
   dlg.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const err = $('#p-err'), save = dlg.querySelector('.main'); err.textContent = '';
     p.name = $('#p-name').value.trim(); p.maxRent = n($('#p-rent').value); if ($('#p-move').value) p.moveIn = $('#p-move').value; else delete p.moveIn;
-    p.near = { church: $('#p-church').value, gym: $('#p-gym').value.trim(), grocery: $('#p-grocery').value.trim() };
+    p.near = { church: $('#p-church').value, gym: $('#p-gym').value.trim(), grocery: shops.join(', ') };
     p.weights = Object.fromEntries(Object.keys(FACTORS).map(k => [k, +$('#w-' + k).value]));
     p.must = [...dlg.querySelectorAll('.checks input:checked')].map(x => x.value); p.stationMax = n($('#p-stop').value); p.lines = $('#p-lines').value.trim().slice(0, 30);
     p.extra = [...new Set($('#p-extra').value.split('\n').map(t => t.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);

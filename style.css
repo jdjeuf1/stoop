@@ -51,6 +51,7 @@ aside section+section{margin-top:32px}aside h2{margin-bottom:12px}
 .bullet{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:11px;font:700 13px/1 Helvetica,Arial,sans-serif}
 .near{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:22px 28px}.near li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line)}.near h4,.cards h4{margin:0 0 6px;font:700 17px var(--head)}
 .near span:last-child{white-space:nowrap;color:var(--soft)}
+.shop{display:block}.shop+.shop{margin-top:3px}.chips{display:flex;flex-wrap:wrap;gap:8px}.chips:not(:empty){margin-bottom:10px}.chip{min-height:40px;border:0;border-radius:20px;padding:0 14px;background:var(--brick);color:#fff;font-weight:600}
 .near .where{color:var(--soft);white-space:normal}.more{display:inline-block;padding:10px 0;font-weight:600}
 .viol{padding:10px 0;border-top:1px solid var(--line)}
 details summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}

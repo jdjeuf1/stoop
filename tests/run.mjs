@@ -59,8 +59,8 @@ assert(near.length && near.every((s, i) => !i || s.mins >= near[i - 1].mins)); a
 const eater = w => [{ id: 'a', name: 'A', places: [], near: { grocery: w } }], sea = { lat: 40.56, lon: -73.88 };
 const eat = (p, w) => scoreApt(p, eater(w), g, shops).each[0].factors.grocery;
 assert(eat(P.halsey, '').score > 0); assert(!eat(sea, '')); assert.equal(eat(P.halsey, 'key food').hit.name, 'Key Food');
-const tj = eat(P.halsey, "Trader Joe's"); assert(tj.missing && !tj.hit && tj.far.mins > 20 && tj.alts.length === 3 && tj.score > 0 && tj.score < eat(P.halsey, 'Key Food').score); assert.equal(eat(P.halsey, 'Trader Joes').far.address, tj.far.address);
-assert(/isn’t a chain we track/.test(eat(P.halsey, 'Corner Store').note)); console.log('  trader joe’s from halsey:', tj.note, '|', tj.far.address, tj.far.mins + 'm |', tj.alts.map(x => x.name).join(', '), '| score', tj.score);
+const tj = eat(P.halsey, "Trader Joe's"); assert(tj.missing && !tj.hit && tj.picks[0].mins > 20 && tj.picks[0].how === 'by subway' && tj.alts.length === 3 && tj.score < eat(P.halsey, 'Key Food').score); assert.equal(eat(P.halsey, 'Trader Joes').picks[0].address, tj.picks[0].address);
+const many = eat(P.halsey, "Trader Joe's, Aldi, Key Food, Corner Shop"); assert.equal(many.picks.length, 4, 'every pick is reported'); assert.equal(many.picks[0].name, 'Key Food'); assert.equal(many.score, eat(P.halsey, 'Key Food').score, 'the closest pick sets the score'); assert(many.picks[3].unknown);
 console.log('  groceries near halsey:', near.slice(0, 4).map(s => `${s.name}, ${s.address} ${s.mins}m`).join(' | '));
 // "Just me" places are judged by one person, with the rent still split between everyone
 const solo = scoreApt({ rent: 3000, ...P.halsey }, people, g, bench, [people[0]]); assert.equal(solo.each.length, 1); assert.equal(solo.each[0].money, 1500); assert.equal(solo.flags.length, 0);

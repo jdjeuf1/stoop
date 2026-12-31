@@ -27,7 +27,7 @@ export function clean(d) {
     id: id(p.id), name: str(p.name, 40), maxRent: num(p.maxRent), updated: num(p.updated),
     ...(isDay(p.moveIn) && { moveIn: p.moveIn }),
     places: (Array.isArray(p.places) ? p.places : []).slice(0, 12).map(x => ({ id: id(x.id), label: str(x.label, 40), address: str(x.address), lat: num(x.lat), lon: num(x.lon), perWeek: num(x.perWeek) || 1, max: num(x.max) || 45 })),
-    near: { church: str(p.near?.church, 30), gym: str(p.near?.gym), grocery: str(p.near?.grocery) },
+    near: { church: str(p.near?.church, 30), gym: str(p.near?.gym), grocery: str(p.near?.grocery, 800) },
     must: (Array.isArray(p.must) ? p.must : []).slice(0, 20).map(k => str(k, 20)).filter(k => k in FEATURES), extra: (Array.isArray(p.extra) ? p.extra : []).slice(0, 10).map(t => str(t, 80)).filter(Boolean),
     lines: str(p.lines, 30), stationMax: num(p.stationMax),
     weights: Object.fromEntries(Object.entries(p.weights || {}).filter(([k]) => /^[a-z]+$/.test(k)).map(([k, v]) => [k, Math.max(0, Math.min(3, num(v)))])),

@@ -48,21 +48,26 @@ export function nearStores(p, stores) {
   return stores?.map(([name, address, lat, lon]) => ({ name, address, lat, lon, mins: Math.round(walkMins(p, { lat, lon })) })).filter(s => s.mins <= 25).sort((a, b) => a.mins - b.mins);
 }
 
-// How well one person's grocery preference is met. "want" is a chain, several split by commas, or blank for any.
-//   Their store within a 25 min walk: scored on the walk.
-//   Not within a walk: say so, give the closest one by subway, and list what is nearby instead.
-//     That scores the better of the subway trip and 60% of the nearest alternative.
-//   No preference and no chain nearby: left out, because the list doesn't include independent stores.
+// How well one person's grocery preferences are met. "want" is their chains split by commas, or blank for any.
+// Every chain they picked is looked up and shown. The score uses whichever suits them best:
+//   a picked store within a 25 min walk: scored on the closest one's walk
+//   none of them within a walk: the better of the quickest trip to one, or 60% of the nearest other store
+//   nothing picked and no chain nearby: left out, because the list doesn't include independent stores
 export function groceryFit(p, want, stores, graph) {
   if (!stores) return null;
   const near = nearStores(p, stores), words = (want || '').split(',').map(s => s.trim()).filter(Boolean), key = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!words.length) return near[0] ? { score: perWalk(near[0].mins), note: `${near[0].name}, ${near[0].mins} min walk`, hit: near[0], alts: near.slice(1, 3) } : null;
-  const mine = s => words.some(w => key(s).includes(key(w))), hit = near.find(s => mine(s.name)), others = near.filter(s => !mine(s.name)).slice(0, 3);
-  if (hit) return { score: perWalk(hit.mins), note: `${hit.name}, ${hit.mins} min walk`, hit, alts: [] };
-  const all = stores.filter(s => mine(s[0])).map(([name, address, lat, lon]) => ({ name, address, lat, lon, walk: walkMins(p, { lat, lon }) })).sort((a, b) => a.walk - b.walk).slice(0, 4);
-  const far = graph ? all.map(s => { const t = trip(graph, p, s); return { ...s, mins: t.mins, how: t.walkOnly ? 'walk' : 'by subway' }; }).sort((a, b) => a.mins - b.mins)[0] : null, wanted = words.join(' or ');
-  return { score: Math.max(far ? ramp(far.mins, [[15, 70], [30, 45], [60, 0]]) : 0, others[0] ? Math.round(perWalk(others[0].mins) * .6) : 0), hit: null, far, alts: others, missing: true,
-    note: all.length ? `No ${wanted} within a 25 min walk` : `${wanted} isn’t a chain we track` };
+  if (!words.length) return near[0] ? { score: perWalk(near[0].mins), note: `${near[0].name}, ${near[0].mins} min walk`, hit: near[0], picks: [], alts: [] } : null;
+  const is = (s, w) => key(s).includes(key(w));
+  const picks = words.map(w => {
+    const close = near.find(s => is(s.name, w)); if (close) return { ...close, how: 'walk', near: true };
+    const few = stores.filter(s => is(s[0], w)).map(([name, address, lat, lon]) => ({ name, address, lat, lon, walk: walkMins(p, { lat, lon }) })).sort((a, b) => a.walk - b.walk).slice(0, 4);
+    const far = graph && few.map(s => { const t = trip(graph, p, s); return { ...s, mins: t.mins, how: t.walkOnly ? 'walk' : 'by subway' }; }).sort((a, b) => a.mins - b.mins)[0];
+    return far || { name: w, unknown: true };
+  }).sort((a, b) => (b.near || 0) - (a.near || 0) || (a.mins ?? 999) - (b.mins ?? 999));
+  const hit = picks.find(s => s.near) || null;
+  if (hit) return { score: perWalk(hit.mins), hit, picks, alts: [] };
+  const alts = near.filter(s => !words.some(w => is(s.name, w))).slice(0, 3), far = picks.find(s => s.mins);
+  return { score: Math.max(far ? ramp(far.mins, [[15, 70], [30, 45], [60, 0]]) : 0, alts[0] ? Math.round(perWalk(alts[0].mins) * .6) : 0), hit: null, picks, alts, missing: true };
 }
 
 export function nearestMatch(list, kind, want) {
@@ -130,7 +135,7 @@ export function scorePerson(person, apt, people, graph, bench) {
   const musts = featureKeys(person).map(k => ({ name: featureName(k), v: hasFeature(apt, k) })).filter(m => m.v !== 'na');
   if (person.stationMax && graph) {
     const s = nearestLine(graph, apt, person.lines), ok = !!s && Math.round(s.mins) <= person.stationMax, which = person.lines ? `the ${person.lines.toUpperCase()}` : 'the subway';
-    musts.push({ name: `${person.stationMax} min walk to ${which}`, v: ok ? 'yes' : 'no', note: s ? `${s.name} is ${Math.round(s.mins)} min` : '' });
+    musts.push({ name: `${person.stationMax} min walk to ${which}`, v: ok ? 'yes' : 'no', note: s ? `${s.name} is a ${Math.round(s.mins)} min walk` : '' });
   }
   const known = musts.filter(m => m.v);
   if (known.length) f.must = { score: clamp(known.filter(m => m.v === 'yes').length / known.length * 100), note: `${known.filter(m => m.v === 'yes').length} of ${known.length} met${musts.length > known.length ? `, ${musts.length - known.length} still to confirm` : ''}` };
