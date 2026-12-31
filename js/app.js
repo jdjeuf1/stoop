@@ -56,6 +56,8 @@ function addressBox(input, list, onPick) {
   });
   list.addEventListener('mousedown', e => { const li = e.target.closest('.hit'); if (li) { e.preventDefault(); choose(+li.dataset.i); } });
   input.addEventListener('blur', () => setTimeout(close, 150));
+  // Once the form is sent, ignore any suggestions still on their way.
+  input.form?.addEventListener('reset', () => { seq++; clearTimeout(timer); close(); });
 }
 
 addressBox($('#address'), $('#hits'), x => { picked = x; });
