@@ -16,11 +16,25 @@ const num = v => Number(v) || 0;
 
 export async function searchAddress(text, size = 6) {
   const d = await get(`https://geosearch.planninglabs.nyc/v2/autocomplete?${new URLSearchParams({ text, size })}`, {}, 10000);
-  return d.features.map(f => {
+  return d.features.map(toPlace);
+}
+function toPlace(f) {
     const p = f.properties, pad = p.addendum?.pad || {};
     return { label: p.label.replace(/, NY, USA$/, ''), hood: p.neighbourhood || p.borough || '', zip: p.postalcode || '',
       lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], bbl: digits(pad.bbl), bin: digits(pad.bin) };
-  });
+}
+
+// The closest real address to a map pin.
+export async function addressAt({ lat, lon }) {
+  const d = await get(`https://geosearch.planninglabs.nyc/v2/reverse?${new URLSearchParams({ 'point.lat': lat, 'point.lon': lon, size: 1 })}`, {}, 10000);
+  return d.features[0] ? toPlace(d.features[0]) : null;
+}
+
+// "The Brooklyner" to 111 Lawrence Street, when OpenStreetMap knows the building by name.
+export async function searchBuildingName(name) {
+  const d = await get(`https://nominatim.openstreetmap.org/search?${new URLSearchParams({ q: `${name}, New York City`, format: 'json', addressdetails: 1, limit: 5, viewbox: '-74.26,40.92,-73.69,40.49', bounded: 1 })}`, {}, 10000);
+  const hit = d.find(x => x.address?.house_number && x.address?.road && (x.name || '').toLowerCase().includes(name.toLowerCase().replace(/^the /, '')));
+  return hit ? (await searchAddress(`${hit.address.house_number} ${hit.address.road}, ${hit.address.suburb || hit.address.city || ''}`, 1))[0] || null : null;
 }
 
 // ---------- The building ----------

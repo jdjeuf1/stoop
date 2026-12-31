@@ -10,6 +10,7 @@ No accounts, keys, server or build step. Saved data stays in each person's brows
 ## How it works
 | File | Job |
 |---|---|
+| `js/listing.js` | Reads a pasted link, address or listing text, and makes the "Send to Stoop" bookmark button |
 | `js/lookup.js` | Fetches addresses, city records and nearby places |
 | `js/transit.js` | Finds the fastest subway trip (Dijkstra's algorithm on the MTA schedule) |
 | `js/score.js` | Turns facts into 0-100 scores. The rules are all here |
@@ -24,5 +25,5 @@ No accounts, keys, server or build step. Saved data stays in each person's brows
 
 ## Limits
 - Subway times are weekday daytime estimates without buses, PATH, LIRR or live delays.
-- StreetEasy can't be read automatically, so rent and features are typed in or pasted.
+- StreetEasy and Craigslist don't let other sites read their pages. A pasted link gives the address only if the link spells it out. The bookmark button reads the page the person already has open.
 - Real names, budgets and addresses belong in `private/` (ignored by git), never in the code.

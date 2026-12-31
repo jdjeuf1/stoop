@@ -31,7 +31,7 @@ export function clean(d) {
     weights: Object.fromEntries(Object.entries(p.weights || {}).filter(([k]) => /^[a-z]+$/.test(k)).map(([k, v]) => [k, Math.max(0, Math.min(3, num(v)))])),
   }));
   const apts = (Array.isArray(d?.apts) ? d.apts : []).slice(0, 60).map(a => ({
-    id: id(a.id), label: str(a.label), hood: str(a.hood, 60), zip: str(a.zip, 10), lat: num(a.lat), lon: num(a.lon), bbl: str(a.bbl, 10), bin: str(a.bin, 7), unit: str(a.unit, 12),
+    id: id(a.id), label: str(a.label), hood: str(a.hood, 60), zip: str(a.zip, 10), lat: num(a.lat), lon: num(a.lon), bbl: str(a.bbl, 10), bin: str(a.bin, 7), unit: str(a.unit, 12), link: /^https:\/\/[^\s"'<>]+$/.test(a.link) ? str(a.link, 500) : '',
     rent: num(a.rent), beds: num(a.beds), utils: num(a.utils), fee: num(a.fee), notes: str(a.notes, 2000), status: str(a.status, 20), updated: num(a.updated),
     has: Object.fromEntries(Object.entries(a.has || {}).slice(0, 60).filter(([, v]) => ['yes', 'no', 'na'].includes(v)).map(([k, v]) => [str(k, 90), v])),
     tour: Object.fromEntries(Object.entries(a.tour || {}).slice(0, 40).map(([k, v]) => [str(k, 200), { done: !!v?.done, a: str(v?.a, 500) }])),

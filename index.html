@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' https://geosearch.planninglabs.nyc https://data.cityofnewyork.us https://overpass-api.de https://overpass.kumi.systems; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' https://nominatim.openstreetmap.org https://geosearch.planninglabs.nyc https://data.cityofnewyork.us https://overpass-api.de https://overpass.kumi.systems; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex">
 <title>Stoop: apartment checks for roommates</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23922f1f'/%3E%3Cpath d='M6 26h20v-5h-5v-5h-5v-5h-5V6H6z' fill='%23fff'/%3E%3C/svg%3E">
@@ -21,14 +21,14 @@
     </div>
     <h1>Check an apartment for everyone at once</h1>
     <form id="check" autocomplete="off">
-      <div class="field addr"><label for="address">Address in NYC</label>
-        <input id="address" placeholder="Paste or type an address" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" required>
+      <div class="field addr"><label for="address">Listing link or address</label>
+        <input id="address" placeholder="StreetEasy or Craigslist link, or an address" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" required>
         <ul id="hits" role="listbox" hidden></ul></div>
       <div class="field"><label for="rent">Total rent</label><input id="rent" inputmode="numeric" placeholder="$4,200"></div>
       <div class="field small"><label for="beds">Bedrooms</label><input id="beds" inputmode="numeric" placeholder="3"></div>
       <button class="go">Check it</button>
     </form>
-    <p id="msg" role="status"></p>
+    <div class="under"><p id="msg" role="status"></p><button id="setup" type="button" class="textish">Send listings here in one click</button></div>
   </div>
 </header>
 <div id="join" class="wrap" hidden></div>

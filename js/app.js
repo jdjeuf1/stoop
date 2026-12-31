@@ -1,4 +1,5 @@
-import { searchAddress, building, landlord, nearby } from './lookup.js';
+import { parseListing, fromPage, bookmarklet } from './listing.js';
+import { searchAddress, searchBuildingName, addressAt, building, landlord, nearby } from './lookup.js';
 import { buildGraph, nearestStations } from './transit.js';
 import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, featureKeys, featureName, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
 import { load, save, toLink, fromLink, merge, uid } from './store.js';
@@ -47,35 +48,62 @@ function addressBox(input, list, onPick) {
   input.addEventListener('blur', () => setTimeout(close, 150));
 }
 
-// Understands a pasted listing line such as "1127 Halsey Street #2, Brooklyn $4,200 3 bed"
-function parseListing(text) {
-  // StreetEasy blocks other sites from reading its pages, but its links usually spell out the address and unit.
-  const link = text.match(/streeteasy\.com\/building\/([\w-]+)(?:\/([\w-]+))?/i);
-  if (link && !/\d.*[a-z]/i.test(text.replace(/https?:\S+/g, ''))) { const m = parseListing(text.replace(/https?:\S+/g, ' ')); return { ...m, address: link[1].replace(/[-_]/g, ' '), unit: link[2] || '', named: !/^\d/.test(link[1]) }; }
-  const rent = text.match(/\$\s*([\d,]{3,})/), beds = text.match(/(\d+)\s*(?:br\b|bd\b|beds?\b|bedrooms?\b)/i), unit = text.match(/(?:#|\b(?:apt|unit)\.?\s*)([\w-]{1,6})/i);
-  const address = text.replace(/https?:\S+/g, ' ').replace(/\$\s*[\d,]+(\s*\/?\s*(mo|month)\b)?/gi, ' ').replace(/\d+(\.\d)?\s*(br|bd|beds?|bedrooms?|ba|baths?|bathrooms?)\b/gi, ' ')
-    .replace(/(?:#|\b(?:apt|unit)\.?\s*)[\w-]{1,6}/gi, ' ').replace(/[|·•]/g, ' ').replace(/\s+/g, ' ').replace(/\s,/g, ',').trim().slice(0, 120);
-  return { address, rent: rent ? n(rent[1]) : 0, beds: beds ? +beds[1] : 0, unit: unit ? unit[1] : '' };
-}
-
 addressBox($('#address'), $('#hits'), x => { picked = x; });
-$('#address').addEventListener('input', e => { const p = parseListing(e.target.value); if (p.rent) $('#rent').value = p.rent; if (p.beds) $('#beds').value = p.beds; $('#address').dataset.unit = p.unit; });
+let draft = {};   // what we learned from the pasted link or page, kept until the apartment is saved
+function learn(p) {
+  if (p.link) draft = { link: p.link, unit: p.unit, site: p.site }; else if (p.unit) draft.unit = p.unit;
+  if (p.rent) $('#rent').value = p.rent; if (p.beds) $('#beds').value = p.beds;
+}
+$('#address').addEventListener('input', e => learn(parseListing(e.target.value)));
 
 $('#check').addEventListener('submit', async e => {
   e.preventDefault();
-  const typed = parseListing($('#address').value), msg = $('#msg'); msg.textContent = 'Finding the address…';
+  const box = $('#address'), typed = parseListing(box.value), msg = $('#msg');
+  const known = typed.link && state.apts.find(x => x.link === typed.link);
+  if (known) { finish(); msg.textContent = 'You already have this listing. Here it is.'; return show(known.id); }
+  msg.textContent = 'Finding the address…';
   try {
-    if (typed.named) { msg.textContent = `That link only gives the building’s name (“${title(typed.address)}”). Type its street address and add #${typed.unit || 'unit'}.`; return; }
-    const place = picked || (await searchAddress(typed.address, 1))[0];
+    let place = picked;
+    if (!place && typed.address) place = (await searchAddress(typed.address, 1))[0];
+    if (!place && typed.name) place = await searchBuildingName(typed.name);
+    if (!place && typed.link && !typed.address) {
+      // Keep the link and let them add the one missing piece.
+      box.value = ''; box.placeholder = 'Type this listing’s address'; box.focus();
+      msg.textContent = typed.name ? `Got the link, but “${title(typed.name)}” is a building name I can’t place. Type its street address and I’ll keep the link.` : `Got the link, but ${typed.site || 'it'} doesn’t put the address in it. Type the address and I’ll keep the link, or use the “Send to Stoop” button.`;
+      return;
+    }
     if (!place) { msg.textContent = 'No NYC address matched. Add the borough and try again.'; return; }
     if (!place.bin) { msg.textContent = `“${place.label}” isn’t a specific building. Add the house number.`; return; }
-    const unit = $('#address').dataset.unit || '';
-    let a = state.apts.find(x => x.bin === place.bin && (x.unit || '') === unit);
+    const unit = draft.unit || '', link = draft.link || '';
+    let a = state.apts.find(x => x.bin === place.bin && (x.unit || '').toLowerCase() === unit.toLowerCase());
     if (!a) { a = { id: uid(), split: {}, has: {}, tour: {}, utils: 0, fee: 0, notes: '', status: 'Looking' }; state.apts.push(a); }
-    Object.assign(a, place, { unit, rent: n($('#rent').value) || a.rent || 0, beds: n($('#beds').value) || a.beds || 0, updated: Date.now() });
-    persist(); msg.textContent = ''; e.target.reset(); picked = null; $('#address').dataset.unit = '';
-    open(a.id); investigate(a);
+    Object.assign(a, place, { unit, link: link || a.link || '', rent: n($('#rent').value) || a.rent || 0, beds: n($('#beds').value) || a.beds || 0, updated: Date.now() });
+    persist(); msg.textContent = ''; finish(); show(a.id); investigate(a);
   } catch (err) { msg.textContent = 'The address service didn’t answer. Try again in a moment.'; console.error(err); }
+});
+function finish() { $('#check').reset(); picked = null; draft = {}; $('#address').placeholder = 'StreetEasy or Craigslist link, or an address'; }
+
+// A listing sent over by the bookmark button: fill in the form and let the person confirm it.
+async function receive() {
+  if (!location.hash.startsWith('#add=')) return;
+  const p = fromPage(location.hash), msg = $('#msg'), box = $('#address'); history.replaceState(null, '', location.pathname);
+  if (!p) { msg.textContent = 'That listing didn’t come through. Paste its link or address instead.'; return; }
+  finish(); if (dlg.open) dlg.close(); learn(p); draft.unit = p.unit; scrollTo(0, 0);
+  box.value = p.address; let how = 'Check the address and rent, then press “Check it”.';
+  try {
+    if (!p.address && p.name) { picked = await searchBuildingName(p.name); if (picked) box.value = picked.label; }
+    if (!box.value && p.near) { picked = await addressAt(p.near); if (picked) { box.value = picked.label; how = 'This listing hides its address, so this is the closest building to its map pin. Correct it if you know the real one.'; } }
+  } catch (err) { console.error(err); }
+  if (!box.value) { how = 'I couldn’t find an address in that listing. Type it and I’ll keep the rest.'; box.focus(); }
+  msg.textContent = how;
+}
+
+$('#setup').addEventListener('click', () => {
+  put(dlg, h`<form method="dialog"><h2>Send listings here in one click</h2><p>Drag this button up to your bookmarks bar:</p><p><a class="main mark" href="${bookmarklet(location.href.split('#')[0])}">Send to Stoop</a></p>
+    <p>Then, on any StreetEasy or Craigslist listing, click it. Stoop opens with the address, rent and bedrooms filled in for you to confirm.</p><p class="soft sm">No bookmarks bar? Press ⌘ Shift B on a Mac, or Ctrl Shift B on Windows. The button only reads the page you click it on.</p>
+    <p><b>On a phone:</b> paste the listing’s link, or select and copy the listing’s text and paste that.</p><div class="row"><button class="plain">Done</button></div></form>`);
+  $('.mark').onclick = e => { e.preventDefault(); $('.mark').textContent = 'Drag me to your bookmarks bar'; };
+  dlg.onclose = null; dlg.showModal();
 });
 
 // ---------- Look everything up ----------
@@ -99,7 +127,7 @@ async function investigate(a) {
 }
 
 // ---------- Drawing ----------
-function open(id) { current = id; draw(); if (innerWidth < 900) $('#report').scrollIntoView({ block: 'start' }); }
+function show(id) { current = id; draw(); if (innerWidth < 900) $('#report').scrollIntoView({ block: 'start' }); }
 function draw() { drawPeople(); drawApts(); drawReport(); }
 
 function drawPeople() {
@@ -217,7 +245,7 @@ function nearSection(r, a) {
 
 function links(a, r) {
   const g = s => 'https://www.google.com/search?q=' + encodeURIComponent(s), who = r.landlord?.judged;
-  return [['Google Maps, with buses', `https://www.google.com/maps/dir/?api=1&travelmode=transit&origin=${encodeURIComponent(a.label)}`],
+  return [a.link?.startsWith('https://') && ['Open the listing', a.link], ['Google Maps, with buses', `https://www.google.com/maps/dir/?api=1&travelmode=transit&origin=${encodeURIComponent(a.label)}`],
     ['StreetEasy history', g(`site:streeteasy.com ${short(a)} ${a.hood}`)], who && [`Reviews of ${title(who)}`, g(`"${who}" NYC tenant reviews`)],
     ['HPD Online', 'https://hpdonline.nyc.gov/hpdonline/'], ['Request rent history', 'https://hcr.ny.gov/rent-history']].filter(Boolean);
 }
@@ -251,7 +279,7 @@ function redraw() {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.apt) open(b.dataset.apt);
+  if (b.dataset.apt) show(b.dataset.apt);
   if (b.dataset.person) editPerson(state.people.find(p => p.id === b.dataset.person));
   const a = state.apts.find(x => x.id === current);
   if (b.dataset.has && a) { const { has: k, v } = b.dataset; a.has = { ...a.has }; if (a.has[k] === v) delete a.has[k]; else a.has[k] = v; a.updated = Date.now(); persist(); redraw(); }
@@ -341,11 +369,11 @@ function offerJoin() {
   no.onclick = () => { box.hidden = true; };
   yes.onclick = async () => { state = merge(state, got); persist(); box.hidden = true; draw(); for (const a of state.apts.filter(x => !x.report)) await investigate(a); if (!current) { current = best(); draw(); } };
 }
-addEventListener('hashchange', offerJoin);
+addEventListener('hashchange', () => { offerJoin(); receive(); });
 
 // ---------- Start ----------
 try {
   const [sub, b] = await Promise.all(['subway', 'benchmarks'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw r.status; return r.json(); })));
   graph = buildGraph(sub); bench = b; current = best();
-  draw(); offerJoin();
+  draw(); offerJoin(); receive();
 } catch (e) { console.error(e); $('#msg').textContent = 'The page couldn’t load its data files. Refresh, or run it with “npm start”.'; }
