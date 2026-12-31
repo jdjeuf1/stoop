@@ -26,7 +26,10 @@ const loading = new Set();
 let sync = null, syncTimer;
 const keep = () => { if (!save(state)) $('#msg').textContent = 'This browser would not save your changes.'; };
 const persist = () => { keep(); clearTimeout(syncTimer); syncTimer = setTimeout(() => sync?.changed(), 300); };
-const best = () => state.apts.map(a => [a.id, score(a).score ?? -1]).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
+// Two lists: "group" is shared, "mine" never leaves this device. Both are scored for everyone.
+const view = () => state.view === 'mine' ? 'mine' : 'group';
+const listOf = a => a.mine ? 'mine' : 'group';
+const best = () => state.apts.filter(a => listOf(a) === view()).map(a => [a.id, score(a).score ?? -1]).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
 const score = a => scoreApt(a, state.people, graph, bench);
 
 // ---------- Address box with suggestions, used for apartments and for each roommate's places ----------
@@ -64,7 +67,7 @@ $('#check').addEventListener('submit', async e => {
   e.preventDefault();
   const box = $('#address'), typed = parseListing(box.value), msg = $('#msg');
   const known = typed.link && state.apts.find(x => x.link === typed.link);
-  if (known) { finish(); msg.textContent = 'You already have this listing. Here it is.'; return show(known.id); }
+  if (known) { finish(); msg.textContent = already(known); return show(known.id); }
   msg.textContent = 'Finding the address…';
   try {
     let place = picked;
@@ -80,11 +83,14 @@ $('#check').addEventListener('submit', async e => {
     if (!place.bin) { msg.textContent = `“${place.label}” isn’t a specific building. Add the house number.`; return; }
     const unit = draft.unit || '', link = draft.link || '';
     let a = state.apts.find(x => x.bin === place.bin && (x.unit || '').toLowerCase() === unit.toLowerCase());
-    if (!a) { a = { id: uid(), split: {}, has: {}, tour: {}, utils: 0, fee: 0, notes: '', status: 'Looking' }; state.apts.push(a); }
+    // Never move a place between lists by accident: show the one that's there and let them decide.
+    if (a && listOf(a) !== view()) { finish(); msg.textContent = already(a); return show(a.id); }
+    if (!a) { a = { id: uid(), ...(view() === 'mine' && { mine: true }), split: {}, has: {}, tour: {}, utils: 0, fee: 0, notes: '', status: 'Looking' }; state.apts.push(a); }
     Object.assign(a, place, { unit, link: link || a.link || '', rent: n($('#rent').value) || a.rent || 0, beds: n($('#beds').value) || a.beds || 0, updated: Date.now() });
     persist(); msg.textContent = ''; finish(); show(a.id); investigate(a);
   } catch (err) { msg.textContent = 'The address service didn’t answer. Try again in a moment.'; console.error(err); }
 });
+const already = a => a.mine ? 'This one is on your own list. Here it is.' : 'This one is already on the group’s list. Here it is.';
 function finish() { $('#check').reset(); picked = null; draft = {}; $('#address').placeholder = 'StreetEasy or Craigslist link, or an address'; }
 
 // A listing sent over by the bookmark button: fill in the form and let the person confirm it.
@@ -131,17 +137,21 @@ async function investigate(a) {
 }
 
 // ---------- Drawing ----------
-function show(id) { current = id; draw(); if (innerWidth < 900) $('#report').scrollIntoView({ block: 'start' }); }
-function draw() { drawPeople(); drawApts(); drawReport(); }
+function show(id) { current = id; const a = state.apts.find(x => x.id === id); if (a && listOf(a) !== view()) { state.view = listOf(a); keep(); } draw(); if (innerWidth < 900) $('#report').scrollIntoView({ block: 'start' }); }
+function drawLists() {
+  for (const v of ['group', 'mine']) $('#v-' + v).setAttribute('aria-pressed', view() === v);
+  $('#where').textContent = view() === 'mine' ? 'Only you see what you add here.' : state.group ? 'Everyone in your group sees what you add here.' : 'Shared once you start or join a group.';
+}
+function draw() { drawLists(); drawPeople(); drawApts(); drawReport(); }
 
 function drawPeople() {
-  put($('#people'), h`<h2>Roommates</h2>${state.people.map(p => h`<button class="item row" data-person="${p.id}">${face(p)}<span class="grow"><b>${p.name}</b><span class="soft sm">${p.maxRent ? `Up to ${money(p.maxRent)}` : 'No budget yet'}, ${p.places.length} place${p.places.length === 1 ? '' : 's'}</span></span></button>`)}
+  put($('#people'), h`<h2>Roommates</h2>${state.people.map(p => h`<button class="item row" data-person="${p.id}">${face(p)}<span class="grow"><b>${p.name}</b><span class="soft sm">${p.maxRent ? `Up to ${money(p.maxRent)}` : 'No budget yet'}, ${p.places.length} place${p.places.length === 1 ? '' : 's'}</span>${p.moveIn && h`<br><span class="soft sm">Move in ${day(p.moveIn)}</span>`}</span></button>`)}
     <button class="plain" data-person="new">Add ${state.people.length ? 'a roommate' : 'yourself'}</button>`);
 }
 
 function drawApts() {
-  const rows = state.apts.map(a => ({ a, s: score(a) })).sort((x, y) => (y.s.score ?? -1) - (x.s.score ?? -1));
-  put($('#apts'), rows.length ? h`<h2>Apartments, best first</h2>${rows.map(({ a, s }) => h`<button class="item row" data-apt="${a.id}" aria-current="${a.id === current}"><span class="grow"><b>${short(a)}</b><span class="soft sm">${[a.hood, a.rent && money(a.rent), a.status !== 'Looking' && a.status].filter(Boolean).join(', ')}</span></span><span class="num ${tone(s.score)}">${loading.has(a.id) ? '…' : s.score ?? '–'}</span></button>`)}` : '');
+  const rows = state.apts.filter(a => listOf(a) === view()).map(a => ({ a, s: score(a) })).sort((x, y) => (y.s.score ?? -1) - (x.s.score ?? -1));
+  put($('#apts'), rows.length ? h`<h2>${view() === 'mine' ? 'Your own list' : 'Apartments'}, best first</h2>${rows.map(({ a, s }) => h`<button class="item row" data-apt="${a.id}" aria-current="${a.id === current}"><span class="grow"><b>${short(a)}</b><span class="soft sm">${[a.hood, a.rent && money(a.rent), a.status !== 'Looking' && a.status].filter(Boolean).join(', ')}</span></span><span class="num ${tone(s.score)}">${loading.has(a.id) ? '…' : s.score ?? '–'}</span></button>`)}` : '');
 }
 const title = t => t.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 const short = a => title(a.label.split(',')[0]) + (a.unit ? ` #${a.unit}` : '');
@@ -149,6 +159,10 @@ const short = a => title(a.label.split(',')[0]) + (a.unit ? ` #${a.unit}` : '');
 function drawReport() {
   const a = state.apts.find(x => x.id === current), el = $('#report');
   if (map) { map.remove(); map = null; }
+  if (!a && view() === 'mine') {
+    put(el, h`<div class="empty"><h2>Your own list is empty</h2><p>Paste a link or address above to check a place privately. It’s scored for all of you, but the others won’t see it until you share it.</p></div>`);
+    return;
+  }
   if (!a) {
     put(el, h`<div class="empty"><h2>${state.people.length ? 'Now check your first place' : 'Start with who’s moving in'}</h2>
       <p>${state.people.length ? 'Type an address above, or paste the line from a listing. Stoop fills in the rent and bedrooms if they’re in there.' : 'Each roommate enters their budget, work, classes, church and gym once. After that, every address gets scored for all of you.'}</p>
@@ -159,6 +173,7 @@ function drawReport() {
   const s = score(a), r = a.report || {}, busy = loading.has(a.id), c = costs(a, state.people);
   put(el, h`<div class="lead"><div><h2>${short(a)}</h2><p class="soft">${[title(a.label.split(',').slice(1).join(',').trim()), a.zip, a.hood].filter(Boolean).join(', ')}${a.beds ? `, ${a.beds} bed` : ''}</p></div>
       <div class="big ${tone(s.score)}">${s.score ?? '–'}<small>${s.score == null ? (state.people.length ? 'Not scored yet' : 'Add roommates to score') : `group match, ${s.coverage}% of facts found`}</small></div></div>
+    ${a.mine && h`<div class="private"><p><b>Only you can see this.</b> It’s saved on this device.</p><button class="main" data-do="publish">Share with the group</button></div>`}
     ${busy && h`<p class="skel" role="status">Checking city records, the landlord’s other buildings and the neighborhood. This takes up to 30 seconds.</p>`}
     ${!busy && !a.report && h`<p class="skel">This one came from a roommate, so it hasn’t been looked up here yet. <button class="plain" data-do="refresh">Look it up</button></p>`}
     ${r.errors?.length > 0 && h`<p class="flags">Couldn’t reach ${r.errors.join(' or ')}. Those parts aren’t in the score. <button class="plain" data-do="refresh">Try again</button></p>`}
@@ -287,9 +302,12 @@ document.addEventListener('click', e => {
   if (b.dataset.person) editPerson(state.people.find(p => p.id === b.dataset.person));
   const a = state.apts.find(x => x.id === current);
   if (b.dataset.has && a) { const { has: k, v } = b.dataset; a.has = { ...a.has }; if (a.has[k] === v) delete a.has[k]; else a.has[k] = v; a.updated = Date.now(); persist(); redraw(); }
+  if (b.dataset.view) { state.view = b.dataset.view; keep(); $('#msg').textContent = ''; current = best(); draw(); }
+  if (b.dataset.do === 'publish' && a) ask(`Share ${short(a)} with the group?`, `${state.group ? 'Everyone in your group will see it' : 'It moves to the group list, and everyone sees it once you start or join a group'}, including your notes, tour answers and rent split.`, 'Share it', () => {
+    const x = state.apts.find(y => y.id === a.id); if (!x) return; delete x.mine; x.updated = Date.now(); persist(); show(x.id); });
   if (b.dataset.do === 'tour') editTour();
   if (b.dataset.do === 'refresh' && a) investigate(a);
-  if (b.dataset.do === 'remove' && a) ask(`Remove ${short(a)}?`, state.group ? 'It disappears for everyone in your group.' : 'Its notes and report will be deleted from this browser.', 'Remove', () => { state.apts = state.apts.filter(x => x.id !== a.id); state.gone = { ...state.gone, ['a_' + a.id]: Date.now() }; current = null; persist(); draw(); });
+  if (b.dataset.do === 'remove' && a) ask(`Remove ${short(a)}?`, state.group && !a.mine ? 'It disappears for everyone in your group.' : 'Its notes and report will be deleted from this browser.', 'Remove', () => { state.apts = state.apts.filter(x => x.id !== a.id); if (!a.mine) state.gone = { ...state.gone, ['a_' + a.id]: Date.now() }; current = best(); persist(); draw(); });
 });
 $('.logo').addEventListener('click', e => { e.preventDefault(); current = null; draw(); });
 
@@ -312,7 +330,7 @@ function editPerson(old) {
     <div class="field"><label for="w${x.id}">Trips a week</label><input id="w${x.id}" data-k="perWeek" inputmode="numeric" value="${x.perWeek}"></div><div class="field"><label for="m${x.id}">Max minutes</label><input id="m${x.id}" data-k="max" inputmode="numeric" value="${x.max}"></div>
     <button type="button" class="plain" data-drop aria-label="Remove this place">✕</button></div>`;
   put(dlg, h`<form><h2>${old ? p.name : 'Add a roommate'}</h2>
-    <div class="two"><div><label for="p-name">Name</label><input id="p-name" value="${p.name}" required maxlength="40"></div><div><label for="p-rent">Most you’d pay a month, with utilities</label><input id="p-rent" inputmode="numeric" value="${p.maxRent || ''}" placeholder="$1,500"></div></div>
+    <div class="two"><div><label for="p-name">Name</label><input id="p-name" value="${p.name}" required maxlength="40"></div><div><label for="p-rent">Most you’d pay a month, with utilities</label><input id="p-rent" inputmode="numeric" value="${p.maxRent || ''}" placeholder="$1,500"></div><div><label for="p-move">Ideal move-in date</label><input id="p-move" type="date" value="${p.moveIn || ''}"></div></div>
     <div><h3>Places you go every week</h3><p class="soft sm">Work, classes, a church you already attend, family.</p><div id="places">${p.places.map(row)}</div><button type="button" class="plain" id="more" style="margin-top:12px">Add a place</button></div>
     <div><h3 style="margin-bottom:10px">Must-haves</h3><div class="checks">${Object.entries(FEATURES).map(([k, t]) => h`<label><input type="checkbox" value="${k}" ${p.must?.includes(k) && 'checked'}> ${t}</label>`)}</div>
       <div class="two" style="margin-top:14px"><div><label for="p-stop">Longest walk to the subway</label><input id="p-stop" inputmode="numeric" value="${p.stationMax || ''}" placeholder="Minutes"></div><div><label for="p-lines">Which lines count</label><input id="p-lines" value="${p.lines || ''}" placeholder="Any, or A, C"></div></div>
@@ -332,7 +350,7 @@ function editPerson(old) {
   };
   dlg.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const err = $('#p-err'), save = dlg.querySelector('.main'); err.textContent = '';
-    p.name = $('#p-name').value.trim(); p.maxRent = n($('#p-rent').value);
+    p.name = $('#p-name').value.trim(); p.maxRent = n($('#p-rent').value); if ($('#p-move').value) p.moveIn = $('#p-move').value; else delete p.moveIn;
     p.near = { church: $('#p-church').value, gym: $('#p-gym').value.trim(), grocery: $('#p-grocery').value.trim() };
     p.weights = Object.fromEntries(Object.keys(FACTORS).map(k => [k, +$('#w-' + k).value]));
     p.must = [...dlg.querySelectorAll('.checks input:checked')].map(x => x.value); p.stationMax = n($('#p-stop').value); p.lines = $('#p-lines').value.trim().slice(0, 30);
@@ -375,7 +393,7 @@ function offerJoin() {
   yes.onclick = async () => { state = merge(state, got); persist(); box.hidden = true; draw(); for (const a of state.apts.filter(x => !x.report)) await investigate(a); if (!current) { current = best(); draw(); } };
 }
 // ---------- The live group list ----------
-const LIVE = { connecting: 'Connecting…', live: 'Live with your group', offline: 'Offline, will sync later', blocked: 'Shared list unavailable' };
+const LIVE = { connecting: 'Connecting…', live: 'Live', offline: 'Offline', blocked: 'Can’t sync' };
 async function connect() {
   sync?.stop(); sync = null; $('#live').textContent = state.group ? LIVE.connecting : ''; $('#share').textContent = state.group ? 'Invite roommates' : 'Share with roommates';
   if (!state.group || !DATABASE) { $('#live').textContent = ''; return; }
@@ -388,7 +406,7 @@ let refreshTimer, waiting = false;
 const typing = () => { const e = document.activeElement; return $('#report').contains(e) && (e.tagName === 'SELECT' || (/^(INPUT|TEXTAREA)$/.test(e.tagName) && e.type !== 'checkbox' && e.value !== e.defaultValue)); };
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => {
   if (!state.apts.some(a => a.id === current)) current = best();
-  drawPeople(); drawApts(); waiting = typing(); if (waiting) return; redraw(); catchUp();
+  drawLists(); drawPeople(); drawApts(); waiting = typing(); if (waiting) return; redraw(); catchUp();
 }, 150); }
 $('#report').addEventListener('focusout', () => { if (waiting) refreshSoon(); });
 let catching = false;
@@ -397,7 +415,7 @@ async function catchUp() { if (catching) return; catching = true; try { let a; c
 function join(secret) { state.group = secret; state.base = {}; keep(); connect(); }
 function groupDialog() {
   if (!state.group) {
-    put(dlg, h`<form method="dialog"><h2>Share one live list</h2><p>Start a group and everyone sees the same roommates, apartments and tour notes, updated within seconds.</p><p>What’s already on this device becomes the start of the list.</p>
+    put(dlg, h`<form method="dialog"><h2>Share one live list</h2><p>Start a group and everyone sees the same roommates, apartments and tour notes, updated within seconds.</p><p>What’s on the group list on this device becomes the start of it. Places under “Just me” stay private.</p>
       <p class="soft sm">The list is encrypted before it leaves your browser. The key is in your group link, so only people with the link can read it.</p><div class="row"><button class="main" value="yes">Start our group</button><button class="plain" value="no">Not now</button></div></form>`);
     dlg.onclose = () => { if (dlg.returnValue === 'yes') { join(newSecret()); groupDialog(); } }; dlg.returnValue = ''; dlg.showModal(); return;
   }
@@ -414,8 +432,8 @@ function offerGroup() {
   if (!isSecret(secret)) { $('#msg').textContent = 'That group link is incomplete. Copy the whole link and try again.'; return; }
   if (!DATABASE) { $('#msg').textContent = 'Live groups aren’t switched on yet.'; return; }
   if (secret === state.group) return;
-  const mine = state.people.length + state.apts.length;
-  put(box, h`<div><p style="flex:1 1 280px"><b>Join your roommates’ live list?</b> ${state.group ? 'This device leaves its current group. ' : ''}${mine ? 'What’s already on this device gets added to it for everyone.' : 'Then add yourself so apartments get scored for you too.'}</p><button class="main">Join</button><button class="plain">Not now</button></div>`);
+  const mine = state.people.length + state.apts.filter(a => !a.mine).length;
+  put(box, h`<div><p style="flex:1 1 280px"><b>Join your roommates’ live list?</b> ${state.group ? 'This device leaves its current group. ' : ''}${mine ? 'Your group list on this device gets added to it for everyone. Places under “Just me” stay private.' : 'Then add yourself so apartments get scored for you too.'}</p><button class="main">Join</button><button class="plain">Not now</button></div>`);
   box.hidden = false; const [yes, no] = box.querySelectorAll('button');
   yes.onclick = () => { box.hidden = true; join(secret); }; no.onclick = () => { box.hidden = true; };
 }

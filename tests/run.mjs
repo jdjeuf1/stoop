@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { buildGraph, trip, nearestStations } from '../js/transit.js';
 import { ramp, costs, buildingScore, landlordScore, scoreApt, nearestMatch } from '../js/score.js';
 import { parseListing, fromPage } from '../js/listing.js';
-import { clean, merge } from '../js/store.js';
+import { clean, merge, records, putRecord, toLink, fromLink } from '../js/store.js';
 const read = f => JSON.parse(readFileSync(new URL('../data/' + f, import.meta.url)));
 const g = buildGraph(read('subway.json')), bench = read('benchmarks.json');
 const P = { halsey: { lat: 40.68969, lon: -73.911632 }, union: { lat: 40.7359, lon: -73.9906 }, times: { lat: 40.758, lon: -73.9855 }, wtc: { lat: 40.7127, lon: -74.0134 }, flushing: { lat: 40.7596, lon: -73.8301 }, coney: { lat: 40.5755, lon: -73.9707 }, columbia: { lat: 40.8075, lon: -73.9626 } };
@@ -53,4 +53,10 @@ let pg = page({ u: 'https://streeteasy.com/building/bower/515', h: 'Bower #515',
 assert.deepEqual([pg.address, pg.unit, pg.rent, pg.beds], ['2683 Atlantic Avenue', '515', 3300, 2]);
 pg = page({ u: 'https://newyork.craigslist.org/brk/apa/d/x/1.html', h: '$4,200 / 3br - Sunny place (Bushwick)', g: '40.68969;-73.911632' }); assert.equal(pg.address, ''); assert.equal(pg.rent, 4200); assert.equal(pg.beds, 3); assert(pg.near);
 assert.equal(fromPage('#add=%7Bbroken'), null); assert.equal(clean({ apts: [{ link: 'javascript:alert(1)' }] }).apts[0].link, '');
+// "Just me" places must never be in what gets shared
+const both = { people: [{ id: 'a', name: 'A', moveIn: '2027-02-01' }], apts: [{ id: 'x', label: 'Shared' }, { id: 'y', label: 'Secret', notes: 'hush', mine: true }], gone: {} };
+assert.deepEqual(Object.keys(records(both)).sort(), ['a_x', 'p_a']); assert(!JSON.stringify(records(both)).includes('hush'));
+globalThis.location = { href: 'https://x/' }; const sent = fromLink(new URL(toLink(both)).hash); assert.deepEqual(sent.apts.map(a => a.id), ['x']); assert.equal(sent.people[0].moveIn, '2027-02-01');
+putRecord(both, 'a_x', { label: 'Changed', updated: 5 }); assert.equal(both.apts.find(a => a.id === 'y').mine, true);
+assert(!('moveIn' in clean({ people: [{ id: 'a', moveIn: 'soon' }] }).people[0]));
 console.log('all tests passed');

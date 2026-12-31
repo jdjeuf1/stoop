@@ -13,17 +13,19 @@ export function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); re
 
 export function toLink(s) {
   // Reports are left out: they're big, and the other browser can look them up again.
-  const slim = { tour: s.tour, tourAt: s.tourAt, people: s.people, apts: s.apts.map(({ report, ...a }) => a) };
+  const slim = { tour: s.tour, tourAt: s.tourAt, people: s.people, apts: s.apts.filter(a => !a.mine).map(({ report, ...a }) => a) };   // "Just me" places never go in a link
   const bytes = new TextEncoder().encode(JSON.stringify(slim));
   return location.href.split('#')[0] + '#join=' + btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 const str = (v, n = 120) => String(v ?? '').slice(0, n), num = v => Number.isFinite(+v) ? +v : 0;
+const isDay = v => /^20\d\d-\d\d-\d\d$/.test(v) && !isNaN(new Date(v + 'T12:00'));
 const id = v => /^[\w-]{1,40}$/.test(v) ? v : uid();
 // A link can come from anyone, so rebuild each record from known fields only.
 export function clean(d) {
   const people = (Array.isArray(d?.people) ? d.people : []).slice(0, 12).map(p => ({
     id: id(p.id), name: str(p.name, 40), maxRent: num(p.maxRent), updated: num(p.updated),
+    ...(isDay(p.moveIn) && { moveIn: p.moveIn }),
     places: (Array.isArray(p.places) ? p.places : []).slice(0, 12).map(x => ({ id: id(x.id), label: str(x.label, 40), address: str(x.address), lat: num(x.lat), lon: num(x.lon), perWeek: num(x.perWeek) || 1, max: num(x.max) || 45 })),
     near: { church: str(p.near?.church, 30), gym: str(p.near?.gym), grocery: str(p.near?.grocery) },
     must: (Array.isArray(p.must) ? p.must : []).slice(0, 20).map(k => str(k, 20)).filter(k => k in FEATURES), extra: (Array.isArray(p.extra) ? p.extra : []).slice(0, 10).map(t => str(t, 80)).filter(Boolean),
@@ -51,7 +53,7 @@ const one = { p: v => clean({ people: [v] }).people[0], a: v => clean({ apts: [v
 export function records(s) {
   const out = Object.fromEntries(Object.entries(s.gone || {}).map(([k, t]) => [k, { gone: true, updated: t }]));
   for (const p of s.people) out['p_' + p.id] = one.p(p);
-  for (const a of s.apts) out['a_' + a.id] = one.a(a);
+  for (const a of s.apts) if (!a.mine) out['a_' + a.id] = one.a(a);   // "Just me" places stay on this device
   if (s.tourAt) out.t_list = { tour: s.tour, updated: s.tourAt };
   return out;
 }

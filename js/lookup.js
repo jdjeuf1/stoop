@@ -119,7 +119,9 @@ export async function nearby(p) {
   const at = `(around:${RADIUS},${Number(p.lat)},${Number(p.lon)})`;
   const query = `[out:json][timeout:25];(nwr["amenity"="place_of_worship"]${at};nwr["leisure"="fitness_centre"]${at};nwr["shop"~"^(supermarket|greengrocer)$"]${at};nwr["shop"="laundry"]${at};nwr["amenity"="pharmacy"]${at};nwr["leisure"="park"]["name"]${at};);out center tags;`;
   let data, err;
-  for (const url of MAPS) {
+  // This free service is sometimes busy, so go back to the first one after a short wait.
+  for (const [i, url] of [...MAPS, MAPS[0]].entries()) {
+    if (i === MAPS.length) await new Promise(r => setTimeout(r, 5000));
     try { data = await get(url, { method: 'POST', body: new URLSearchParams({ data: query }) }, 30000); break; } catch (e) { err = e; }
   }
   if (!data) throw err;
