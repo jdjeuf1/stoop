@@ -2,7 +2,9 @@ import { parseListing, fromPage, bookmarklet } from './listing.js';
 import { searchAddress, searchBuildingName, addressAt, building, landlord, nearby } from './lookup.js';
 import { buildGraph, nearestStations } from './transit.js';
 import { scoreApt, costs, FACTORS, DEFAULT_WEIGHTS, FAITHS, FEATURES, featureKeys, featureName, hasFeature, noHistory, buildingScore, landlordScore } from './score.js';
-import { load, save, toLink, fromLink, merge, uid } from './store.js';
+import { load, save, toLink, fromLink, merge, uid, records, putRecord } from './store.js';
+import { startSync, newSecret, isSecret, merge3 } from './sync.js';
+import { DATABASE } from './config.js';
 
 // ---------- Small helpers ----------
 const $ = s => document.querySelector(s);
@@ -21,7 +23,9 @@ const face = p => h`<span class="face" style="background:${color(p.id)}">${(p.na
 
 let state = load(), graph = null, bench = null, picked = null, current = null, map = null;
 const loading = new Set();
-const persist = () => { if (!save(state)) $('#msg').textContent = 'This browser would not save your changes.'; };
+let sync = null, syncTimer;
+const keep = () => { if (!save(state)) $('#msg').textContent = 'This browser would not save your changes.'; };
+const persist = () => { keep(); clearTimeout(syncTimer); syncTimer = setTimeout(() => sync?.changed(), 300); };
 const best = () => state.apts.map(a => [a.id, score(a).score ?? -1]).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
 const score = a => scoreApt(a, state.people, graph, bench);
 
@@ -285,7 +289,7 @@ document.addEventListener('click', e => {
   if (b.dataset.has && a) { const { has: k, v } = b.dataset; a.has = { ...a.has }; if (a.has[k] === v) delete a.has[k]; else a.has[k] = v; a.updated = Date.now(); persist(); redraw(); }
   if (b.dataset.do === 'tour') editTour();
   if (b.dataset.do === 'refresh' && a) investigate(a);
-  if (b.dataset.do === 'remove' && a) ask(`Remove ${short(a)}?`, 'Its notes and report will be deleted from this browser.', 'Remove', () => { state.apts = state.apts.filter(x => x !== a); current = null; persist(); draw(); });
+  if (b.dataset.do === 'remove' && a) ask(`Remove ${short(a)}?`, state.group ? 'It disappears for everyone in your group.' : 'Its notes and report will be deleted from this browser.', 'Remove', () => { state.apts = state.apts.filter(x => x.id !== a.id); state.gone = { ...state.gone, ['a_' + a.id]: Date.now() }; current = null; persist(); draw(); });
 });
 $('.logo').addEventListener('click', e => { e.preventDefault(); current = null; draw(); });
 
@@ -324,7 +328,7 @@ function editPerson(old) {
   dlg.onclick = e => {
     const drop = e.target.closest('[data-drop]'); if (drop) { const el = drop.closest('.place'); p.places = p.places.filter(x => x.id !== el.dataset.id); el.remove(); }
     if (e.target.closest('[data-x]')) dlg.close();
-    if (e.target.closest('[data-del]')) { dlg.close(); setTimeout(() => ask(`Remove ${p.name}?`, 'Their places and preferences will be deleted from this browser.', 'Remove', () => { state.people = state.people.filter(x => x.id !== p.id); persist(); draw(); })); }
+    if (e.target.closest('[data-del]')) { dlg.close(); setTimeout(() => ask(`Remove ${p.name}?`, state.group ? 'They disappear for everyone in your group.' : 'Their places and preferences will be deleted from this browser.', 'Remove', () => { state.people = state.people.filter(x => x.id !== p.id); state.gone = { ...state.gone, ['p_' + p.id]: Date.now() }; persist(); draw(); })); }
   };
   dlg.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const err = $('#p-err'), save = dlg.querySelector('.main'); err.textContent = '';
@@ -343,7 +347,7 @@ function editPerson(old) {
       }
     } catch { err.textContent = 'The address service didn’t answer. Try saving again.'; return; } finally { save.disabled = false; }
     p.places = p.places.filter(x => x.address); p.updated = Date.now();
-    const i = state.people.findIndex(x => x.id === p.id); i < 0 ? state.people.push(p) : state.people[i] = p;
+    const i = state.people.findIndex(x => x.id === p.id); i < 0 ? state.people.push(p) : state.people[i] = merge3(old, p, state.people[i]);   // keeps changes that arrived while this was open
     persist(); dlg.close(); draw();
   };
   dlg.onclose = () => { dlg.onclick = null; }; dlg.showModal();
@@ -351,6 +355,7 @@ function editPerson(old) {
 
 // ---------- Sharing ----------
 $('#share').addEventListener('click', () => {
+  if (DATABASE) return groupDialog();
   const link = toLink(state);
   put(dlg, h`<form method="dialog"><h2>Share with roommates</h2><p>Anyone who opens this link gets your roommates and apartments, and can add their own details. They send their link back, and you open it to combine the two.</p>
     <div><label for="link">Your link</label><input id="link" readonly value="${link}"></div><p class="soft sm">It contains work addresses and budgets, so send it only to people moving in with you. It’s a snapshot: send a new one after changes.</p>
@@ -369,11 +374,56 @@ function offerJoin() {
   no.onclick = () => { box.hidden = true; };
   yes.onclick = async () => { state = merge(state, got); persist(); box.hidden = true; draw(); for (const a of state.apts.filter(x => !x.report)) await investigate(a); if (!current) { current = best(); draw(); } };
 }
-addEventListener('hashchange', () => { offerJoin(); receive(); });
+// ---------- The live group list ----------
+const LIVE = { connecting: 'Connecting…', live: 'Live with your group', offline: 'Offline, will sync later', blocked: 'Shared list unavailable' };
+async function connect() {
+  sync?.stop(); sync = null; $('#live').textContent = state.group ? LIVE.connecting : ''; $('#share').textContent = state.group ? 'Invite roommates' : 'Share with roommates';
+  if (!state.group || !DATABASE) { $('#live').textContent = ''; return; }
+  const secret = state.group;
+  sync = await startSync({ database: DATABASE, secret, onStatus: s => { $('#live').textContent = LIVE[s]; },
+    store: { get base() { return state.base ||= {}; }, saveBase: keep, all: () => records(state), set: (name, v) => { putRecord(state, name, v); keep(); refreshSoon(); } } });
+}
+// Someone else's change arrived. Don't redraw while a field here has unsaved typing in it.
+let refreshTimer, waiting = false;
+const typing = () => { const e = document.activeElement; return $('#report').contains(e) && (e.tagName === 'SELECT' || (/^(INPUT|TEXTAREA)$/.test(e.tagName) && e.type !== 'checkbox' && e.value !== e.defaultValue)); };
+function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => {
+  if (!state.apts.some(a => a.id === current)) current = best();
+  drawPeople(); drawApts(); waiting = typing(); if (waiting) return; redraw(); catchUp();
+}, 150); }
+$('#report').addEventListener('focusout', () => { if (waiting) refreshSoon(); });
+let catching = false;
+async function catchUp() { if (catching) return; catching = true; try { let a; const tried = new Set(); while ((a = state.apts.find(x => !x.report && !tried.has(x.id) && !loading.has(x.id)))) { tried.add(a.id); await investigate(a); } } finally { catching = false; } }
+
+function join(secret) { state.group = secret; state.base = {}; keep(); connect(); }
+function groupDialog() {
+  if (!state.group) {
+    put(dlg, h`<form method="dialog"><h2>Share one live list</h2><p>Start a group and everyone sees the same roommates, apartments and tour notes, updated within seconds.</p><p>What’s already on this device becomes the start of the list.</p>
+      <p class="soft sm">The list is encrypted before it leaves your browser. The key is in your group link, so only people with the link can read it.</p><div class="row"><button class="main" value="yes">Start our group</button><button class="plain" value="no">Not now</button></div></form>`);
+    dlg.onclose = () => { if (dlg.returnValue === 'yes') { join(newSecret()); groupDialog(); } }; dlg.returnValue = ''; dlg.showModal(); return;
+  }
+  const link = location.href.split('#')[0] + '#group=' + state.group;
+  put(dlg, h`<form method="dialog"><h2>Invite your roommates</h2><p>Send everyone this link. They open it once on each device they use. Save it for yourself too: it’s the only way back in.</p><div><label for="link">Your group’s private link</label><input id="link" readonly value="${link}"></div>
+    <p class="soft sm">Anyone with this link can see and change everything, including budgets and work addresses. Keep it in your group chat.</p><div class="row" style="flex-wrap:wrap"><button type="button" class="main" id="copy">Copy link</button><button class="plain">Done</button><button type="button" class="plain" id="leave">Leave group on this device</button></div></form>`);
+  dlg.onclose = null; if (!dlg.open) dlg.showModal();
+  $('#copy').onclick = async () => { try { await navigator.clipboard.writeText(link); $('#copy').textContent = 'Copied'; } catch { $('#link').select(); } };
+  $('#leave').onclick = () => { dlg.close(); setTimeout(() => ask('Leave the group on this device?', 'You keep a copy of the list here, but it stops updating. You’ll need the link to get back in.', 'Leave', () => { state.group = ''; state.base = {}; keep(); connect(); })); };
+}
+function offerGroup() {
+  if (!location.hash.startsWith('#group=')) return;
+  const secret = location.hash.slice(7), box = $('#join'); history.replaceState(null, '', location.pathname);
+  if (!isSecret(secret)) { $('#msg').textContent = 'That group link is incomplete. Copy the whole link and try again.'; return; }
+  if (!DATABASE) { $('#msg').textContent = 'Live groups aren’t switched on yet.'; return; }
+  if (secret === state.group) return;
+  const mine = state.people.length + state.apts.length;
+  put(box, h`<div><p style="flex:1 1 280px"><b>Join your roommates’ live list?</b> ${state.group ? 'This device leaves its current group. ' : ''}${mine ? 'What’s already on this device gets added to it for everyone.' : 'Then add yourself so apartments get scored for you too.'}</p><button class="main">Join</button><button class="plain">Not now</button></div>`);
+  box.hidden = false; const [yes, no] = box.querySelectorAll('button');
+  yes.onclick = () => { box.hidden = true; join(secret); }; no.onclick = () => { box.hidden = true; };
+}
+addEventListener('hashchange', () => { offerJoin(); offerGroup(); receive(); });
 
 // ---------- Start ----------
 try {
   const [sub, b] = await Promise.all(['subway', 'benchmarks'].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw r.status; return r.json(); })));
   graph = buildGraph(sub); bench = b; current = best();
-  draw(); offerJoin(); receive();
+  draw(); offerJoin(); offerGroup(); receive(); connect();
 } catch (e) { console.error(e); $('#msg').textContent = 'The page couldn’t load its data files. Refresh, or run it with “npm start”.'; }

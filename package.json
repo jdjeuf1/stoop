@@ -1,1 +1,1 @@
-{"type":"module","private":true,"scripts":{"test":"node tests/run.mjs","start":"python3 -m http.server 8080"}}
+{"type":"module","private":true,"scripts":{"test":"node tests/run.mjs && node tests/sync.mjs","start":"node scripts/dev-server.mjs"}}

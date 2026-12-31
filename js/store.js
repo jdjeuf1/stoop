@@ -5,7 +5,7 @@ const KEY = 'stoop-v1';
 // The list every tour starts from. Edit it in the app; answers are saved per apartment.
 export const TOUR = ['How do we pay rent? Is there a portal?', 'Is renters insurance included, or do we get our own?', 'What’s the move-out policy, and how much notice do we give?',
   'When was the place last checked for rats and other pests?', 'Will you put in writing that there are no known unresolved problems with pests, leaks, heat or hot water?', 'Run the water in every bathroom: does it go from cold to hot?'];
-const blank = () => ({ people: [], apts: [], tour: [...TOUR], tourAt: 0 });
+const blank = () => ({ people: [], apts: [], tour: [...TOUR], tourAt: 0, gone: {}, group: '', base: {} });
 export const uid = () => crypto.randomUUID().slice(0, 8);
 
 export function load() { try { return { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return blank(); } }
@@ -46,6 +46,24 @@ export function fromLink(hash) {
     return clean(JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, c => c.charCodeAt(0)))));
   } catch { return null; }
 }
+// ---------- The same data as separate records, for the live list ----------
+const one = { p: v => clean({ people: [v] }).people[0], a: v => clean({ apts: [v] }).apts[0] };
+export function records(s) {
+  const out = Object.fromEntries(Object.entries(s.gone || {}).map(([k, t]) => [k, { gone: true, updated: t }]));
+  for (const p of s.people) out['p_' + p.id] = one.p(p);
+  for (const a of s.apts) out['a_' + a.id] = one.a(a);
+  if (s.tourAt) out.t_list = { tour: s.tour, updated: s.tourAt };
+  return out;
+}
+export function putRecord(s, name, v) {
+  if (name === 't_list') { const c = clean({ tour: v.tour, tourAt: v.updated }); if (c.tour.length) { s.tour = c.tour; s.tourAt = c.tourAt; } return; }
+  const kind = name[0], list = kind === 'p' ? 'people' : kind === 'a' ? 'apts' : null, key = name.slice(2); if (!list || !/^[\w-]{1,40}$/.test(key)) return;
+  const i = s[list].findIndex(x => x.id === key);
+  if (v.gone) { if (i >= 0) s[list].splice(i, 1); s.gone = { ...s.gone, [name]: Number(v.updated) || 1 }; return; }
+  const x = one[kind]({ ...v, id: key }); if (s.gone?.[name]) { s.gone = { ...s.gone }; delete s.gone[name]; }
+  if (i < 0) s[list].push(x); else s[list][i] = { ...x, ...(s[list][i].report && x.bin === s[list][i].bin && { report: s[list][i].report }) };
+}
+
 // Newest version of each person and apartment wins. Nothing is ever removed by a link.
 export function merge(mine, theirs) {
   const join = (a, b) => {

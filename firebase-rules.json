@@ -1,0 +1,18 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "groups": {
+      "$group": {
+        ".read": "$group.length === 43",
+        "$item": {
+          ".write": "$group.length === 43 && $item.length <= 48 && newData.exists()",
+          ".validate": "newData.hasChildren(['v', 't'])",
+          "v": { ".validate": "newData.isString() && newData.val().length <= 60000" },
+          "t": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
